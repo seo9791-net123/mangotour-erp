@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileArchive,
   FileSpreadsheet,
   Plus,
   Trash2,
@@ -13,7 +14,10 @@ import {
   type CostCurrency,
   type FixedCostCategory,
   type MonthlyFixedCost,
+  type ReceiptImageAttachment,
   type Reservation,
+  type TaxPaymentMethod,
+  type VatRate,
 } from '../types/erp';
 import {
   MONTHLY_FIXED_EXPENSES_SETUP_SQL,
@@ -33,6 +37,9 @@ import {
   getCostItemOriginalAmount,
   isBookingCancelled,
 } from '../utils/storage';
+import { convertToVnd } from '../utils/taxUtils';
+import { TaxEvidenceFields } from './TaxEvidenceFields';
+import { TaxPackageModal } from './TaxPackageModal';
 
 interface ProfitLossViewProps {
   reservations: Reservation[];
@@ -99,12 +106,18 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
   const [showSqlBox, setShowSqlBox] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [hoveredChartMonth, setHoveredChartMonth] = useState<number | null>(null);
+  const [taxPackageOpen, setTaxPackageOpen] = useState(false);
 
   // New Fixed Expense Input Form State
   const [newCategory, setNewCategory] = useState<FixedCostCategory>('직원 급여');
   const [newTitle, setNewTitle] = useState('');
   const [newAmountKrw, setNewAmountKrw] = useState('');
   const [newNote, setNewNote] = useState('');
+  const [newPaymentMethod, setNewPaymentMethod] = useState<TaxPaymentMethod>('법인계좌이체');
+  const [newHasVatInvoice, setNewHasVatInvoice] = useState(false);
+  const [newInvoiceNo, setNewInvoiceNo] = useState('');
+  const [newVatRate, setNewVatRate] = useState<VatRate>(0);
+  const [newReceiptImages, setNewReceiptImages] = useState<ReceiptImageAttachment[]>([]);
   const [formError, setFormError] = useState('');
 
   const safeReservations = Array.isArray(reservations) ? reservations : [];
@@ -246,11 +259,21 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       originalAmount: amountKrw,
       amountKrw,
       note: newNote.trim(),
+      paymentMethod: newPaymentMethod,
+      hasVatInvoice: newHasVatInvoice,
+      invoiceNo: newInvoiceNo.trim(),
+      vatRate: newVatRate,
+      receiptImages: newReceiptImages.length > 0 ? newReceiptImages : undefined,
     };
     await onAddFixedCost(item);
     setNewTitle('');
     setNewAmountKrw('');
     setNewNote('');
+    setNewPaymentMethod('법인계좌이체');
+    setNewHasVatInvoice(false);
+    setNewInvoiceNo('');
+    setNewVatRate(0);
+    setNewReceiptImages([]);
   };
 
   // 2. Annual Financial Statement Data (12 months for selectedYear, 7 cost categories)
@@ -629,6 +652,15 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
               <span>연간 손익표 CSV 저장</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTaxPackageOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <FileArchive className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <span>베트남 회계사 전달용 패키지 생성</span>
+          </button>
         </div>
       </div>
 
@@ -983,6 +1015,29 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              <TaxEvidenceFields
+                vndAmount={convertToVnd(
+                  Math.max(0, Number(newAmountKrw) || 0),
+                  'KRW',
+                  DEFAULT_KRW_RATE,
+                  DEFAULT_VND_RATE
+                )}
+                paymentMethod={newPaymentMethod}
+                hasVatInvoice={newHasVatInvoice}
+                invoiceNo={newInvoiceNo}
+                vatRate={newVatRate}
+                receiptImages={newReceiptImages}
+                defaultPaymentMethod="법인계좌이체"
+                onChange={(updates) => {
+                  if (updates.paymentMethod !== undefined) setNewPaymentMethod(updates.paymentMethod);
+                  if (updates.hasVatInvoice !== undefined) setNewHasVatInvoice(updates.hasVatInvoice);
+                  if (updates.invoiceNo !== undefined) setNewInvoiceNo(updates.invoiceNo);
+                  if (updates.vatRate !== undefined) setNewVatRate(updates.vatRate);
+                  if (updates.receiptImages !== undefined) setNewReceiptImages(updates.receiptImages);
+                }}
+              />
+
               {formError && <p className="text-xs font-medium text-red-600">{formError}</p>}
             </form>
 
@@ -997,123 +1052,139 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
                   const normalizedCategory = normalizeFixedCostCategory(fc.category);
                   const currMeta =
                     CURRENCY_OPTIONS.find((c) => c.value === fc.currency) || CURRENCY_OPTIONS[0];
+                  const fixedVndAmount = convertToVnd(
+                    Number(fc.originalAmount ?? fc.amountKrw) || 0,
+                    fc.currency || 'KRW',
+                    DEFAULT_KRW_RATE,
+                    DEFAULT_VND_RATE
+                  );
                   return (
-                    <div
-                      key={fc.id}
-                      className="px-4 sm:px-6 py-3 grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-2.5"
-                    >
-                      <div className="lg:col-span-2">
-                        <select
-                          value={normalizedCategory}
-                          onChange={(e) =>
-                            onUpdateFixedCost({
-                              ...fc,
-                              category: e.target.value as FixedCostCategory,
-                            })
-                          }
-                          className="w-full px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46]"
-                        >
-                          {FIXED_COST_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    <div key={fc.id} className="px-4 sm:px-6 py-3.5 space-y-2">
+                      <div className="grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-2.5">
+                        <div className="lg:col-span-2">
+                          <select
+                            value={normalizedCategory}
+                            onChange={(e) =>
+                              onUpdateFixedCost({
+                                ...fc,
+                                category: e.target.value as FixedCostCategory,
+                              })
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46]"
+                          >
+                            {FIXED_COST_CATEGORIES.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-                      <div className="lg:col-span-3">
-                        <input
-                          type="text"
-                          value={fc.title}
-                          onChange={(e) =>
-                            onUpdateFixedCost({ ...fc, title: e.target.value })
-                          }
-                          placeholder="항목명"
-                          className="w-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-transparent border border-slate-200/70 hover:border-slate-300 focus:bg-white focus:border-[#065F46] rounded-lg focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="lg:col-span-3">
-                        <input
-                          type="text"
-                          value={fc.note || ''}
-                          onChange={(e) =>
-                            onUpdateFixedCost({ ...fc, note: e.target.value })
-                          }
-                          placeholder="메모 입력..."
-                          className="w-full px-2.5 py-1.5 text-xs text-slate-600 bg-transparent border border-slate-200/70 hover:border-slate-300 focus:bg-white focus:border-[#065F46] rounded-lg focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-2">
-                        <select
-                          value={fc.currency}
-                          aria-label="고정비 통화"
-                          onChange={(e) => {
-                            const nextCurrency = e.target.value as CostCurrency;
-                            const conv = convertCostAmount(
-                              fc.originalAmount,
-                              nextCurrency,
-                              DEFAULT_KRW_RATE,
-                              DEFAULT_VND_RATE
-                            );
-                            onUpdateFixedCost({
-                              ...fc,
-                              currency: nextCurrency,
-                              amountKrw: conv.costKrw,
-                            });
-                          }}
-                          className="px-2 py-1.5 text-xs font-mono font-semibold bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46]"
-                        >
-                          {CURRENCY_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-
-                        <div className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus-within:bg-white focus-within:border-[#065F46]">
-                          <span className="text-xs text-slate-400 font-mono">
-                            {currMeta.symbol}
-                          </span>
+                        <div className="lg:col-span-3">
                           <input
-                            type="number"
-                            min={0}
-                            step={fc.currency === 'USD' ? 'any' : 10000}
-                            value={fc.originalAmount}
+                            type="text"
+                            value={fc.title}
+                            onChange={(e) =>
+                              onUpdateFixedCost({ ...fc, title: e.target.value })
+                            }
+                            placeholder="항목명"
+                            className="w-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-transparent border border-slate-200/70 hover:border-slate-300 focus:bg-white focus:border-[#065F46] rounded-lg focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="lg:col-span-3">
+                          <input
+                            type="text"
+                            value={fc.note || ''}
+                            onChange={(e) =>
+                              onUpdateFixedCost({ ...fc, note: e.target.value })
+                            }
+                            placeholder="메모 입력..."
+                            className="w-full px-2.5 py-1.5 text-xs text-slate-600 bg-transparent border border-slate-200/70 hover:border-slate-300 focus:bg-white focus:border-[#065F46] rounded-lg focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-2">
+                          <select
+                            value={fc.currency}
+                            aria-label="고정비 통화"
                             onChange={(e) => {
-                              const nextAmt = Math.max(0, Number(e.target.value) || 0);
+                              const nextCurrency = e.target.value as CostCurrency;
                               const conv = convertCostAmount(
-                                nextAmt,
-                                fc.currency,
+                                fc.originalAmount,
+                                nextCurrency,
                                 DEFAULT_KRW_RATE,
                                 DEFAULT_VND_RATE
                               );
                               onUpdateFixedCost({
                                 ...fc,
-                                originalAmount: nextAmt,
+                                currency: nextCurrency,
                                 amountKrw: conv.costKrw,
                               });
                             }}
-                            className="w-28 text-right text-xs font-mono font-semibold text-slate-900 bg-transparent focus:outline-none"
-                          />
+                            className="px-2 py-1.5 text-xs font-mono font-semibold bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46]"
+                          >
+                            {CURRENCY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus-within:bg-white focus-within:border-[#065F46]">
+                            <span className="text-xs text-slate-400 font-mono">
+                              {currMeta.symbol}
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={fc.currency === 'USD' ? 'any' : 10000}
+                              value={fc.originalAmount}
+                              onChange={(e) => {
+                                const nextAmt = Math.max(0, Number(e.target.value) || 0);
+                                const conv = convertCostAmount(
+                                  nextAmt,
+                                  fc.currency,
+                                  DEFAULT_KRW_RATE,
+                                  DEFAULT_VND_RATE
+                                );
+                                onUpdateFixedCost({
+                                  ...fc,
+                                  originalAmount: nextAmt,
+                                  amountKrw: conv.costKrw,
+                                });
+                              }}
+                              className="w-28 text-right text-xs font-mono font-semibold text-slate-900 bg-transparent focus:outline-none"
+                            />
+                          </div>
+
+                          <span className="text-xs font-mono font-bold text-slate-800 whitespace-nowrap min-w-[92px] text-right">
+                            {formatKrw(fc.amountKrw)}
+                          </span>
                         </div>
 
-                        <span className="text-xs font-mono font-bold text-slate-800 whitespace-nowrap min-w-[92px] text-right">
-                          {formatKrw(fc.amountKrw)}
-                        </span>
+                        <div className="lg:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => onDeleteFixedCost(fc.id)}
+                            aria-label="고정비 삭제"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="lg:col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteFixedCost(fc.id)}
-                          aria-label="고정비 삭제"
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      <TaxEvidenceFields
+                        vndAmount={fixedVndAmount}
+                        paymentMethod={fc.paymentMethod}
+                        hasVatInvoice={fc.hasVatInvoice}
+                        invoiceNo={fc.invoiceNo}
+                        vatRate={fc.vatRate}
+                        receiptImages={fc.receiptImages}
+                        defaultPaymentMethod="법인계좌이체"
+                        onChange={(updates) => onUpdateFixedCost({ ...fc, ...updates })}
+                      />
                     </div>
                   );
                 })
@@ -1509,6 +1580,16 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
             </div>
           </section>
         </div>
+      )}
+
+      {taxPackageOpen && (
+        <TaxPackageModal
+          reservations={reservations}
+          fixedCosts={fixedCosts}
+          initialYear={selectedYear}
+          initialMonth={selectedMonth}
+          onClose={() => setTaxPackageOpen(false)}
+        />
       )}
     </div>
   );

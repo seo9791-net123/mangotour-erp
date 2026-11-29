@@ -1,13 +1,17 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   COST_CATEGORIES,
+  TAX_PAYMENT_METHODS,
   type CostCategory,
   type CostCurrency,
   type CostItem,
+  type ReceiptImageAttachment,
   type Reservation,
   type RevenueItem,
   type ScheduleItem,
   type ScheduleType,
+  type TaxPaymentMethod,
+  type VatRate,
 } from '../types/erp';
 import { resolveEffectiveBookingStatus } from '../utils/storage';
 
@@ -44,6 +48,8 @@ interface IncludedMetaPayload {
   vndExchangeRate?: number;
   cancelFeeRevenueKrw?: number;
   cancelPenaltyCostKrw?: number;
+  salesInvoiceNo?: string;
+  salesVatRate?: VatRate;
   depositAmountUsd?: number;
   balanceAmountUsd?: number;
   revenueItems?: RevenueItem[];
@@ -158,6 +164,21 @@ function normalizeCostItem(
     serviceDate = fallbackDate;
   }
 
+  const paymentMethod: TaxPaymentMethod | undefined = (
+    TAX_PAYMENT_METHODS as readonly string[]
+  ).includes(String(raw?.paymentMethod || ''))
+    ? (raw.paymentMethod as TaxPaymentMethod)
+    : undefined;
+  const rawVat = Number(raw?.vatRate);
+  const vatRate: VatRate | undefined =
+    rawVat === 0 || rawVat === 8 || rawVat === 10 ? rawVat : undefined;
+  const receiptImages: ReceiptImageAttachment[] | undefined = Array.isArray(raw?.receiptImages)
+    ? raw.receiptImages.filter(
+        (img): img is ReceiptImageAttachment =>
+          Boolean(img && typeof img.dataUrl === 'string' && img.dataUrl.length > 0)
+      )
+    : undefined;
+
   return {
     id: raw?.id || `cost-${idx + 1}-${Math.random().toString(36).slice(2, 6)}`,
     title,
@@ -170,6 +191,11 @@ function normalizeCostItem(
     costKrw,
     paid: Boolean(raw?.paid),
     note: raw?.note || '',
+    hasVatInvoice: raw?.hasVatInvoice !== undefined ? Boolean(raw.hasVatInvoice) : undefined,
+    invoiceNo: typeof raw?.invoiceNo === 'string' ? raw.invoiceNo : undefined,
+    paymentMethod,
+    vatRate,
+    receiptImages,
   };
 }
 
@@ -230,6 +256,11 @@ export function mapBookingRowToReservation(row: SupabaseBookingRow): Reservation
       Number(row?.cancel_fee_revenue_krw ?? meta?.cancelFeeRevenueKrw ?? 0) || 0,
     cancelPenaltyCostKrw:
       Number(row?.cancel_penalty_cost_krw ?? meta?.cancelPenaltyCostKrw ?? 0) || 0,
+    salesInvoiceNo: typeof meta?.salesInvoiceNo === 'string' ? meta.salesInvoiceNo : '',
+    salesVatRate:
+      meta?.salesVatRate === 0 || meta?.salesVatRate === 8 || meta?.salesVatRate === 10
+        ? meta.salesVatRate
+        : 8,
     totalPriceUsd: totalUsd,
     totalPriceKrw: totalKrw || Math.round(totalUsd * exchangeRate),
     exchangeRate,
@@ -276,6 +307,11 @@ export function mapReservationToBookingRow(res: Reservation): SupabaseBookingRow
     vndExchangeRate: res.vndExchangeRate || 25400,
     cancelFeeRevenueKrw,
     cancelPenaltyCostKrw,
+    salesInvoiceNo: res.salesInvoiceNo || '',
+    salesVatRate:
+      res.salesVatRate === 0 || res.salesVatRate === 8 || res.salesVatRate === 10
+        ? res.salesVatRate
+        : 8,
     depositAmountUsd: res.depositAmountUsd,
     balanceAmountUsd: res.balanceAmountUsd,
     revenueItems: safeRevenueItems,

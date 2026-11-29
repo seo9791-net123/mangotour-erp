@@ -29,6 +29,24 @@ export const COST_CATEGORIES = [
 export type CostCategory = (typeof COST_CATEGORIES)[number];
 export type CostCurrency = 'USD' | 'VND' | 'KRW';
 
+export const TAX_PAYMENT_METHODS = [
+  '법인계좌이체',
+  '법인카드',
+  '현금',
+  '기타',
+] as const;
+export type TaxPaymentMethod = (typeof TAX_PAYMENT_METHODS)[number];
+
+export const VAT_RATES = [0, 8, 10] as const;
+export type VatRate = (typeof VAT_RATES)[number];
+
+export interface ReceiptImageAttachment {
+  id: string;
+  name: string;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface ScheduleItem {
   id: string;
   date: string; // YYYY-MM-DD
@@ -63,6 +81,11 @@ export interface CostItem {
   costKrw: number;
   paid: boolean;
   note?: string;
+  hasVatInvoice?: boolean;
+  invoiceNo?: string;
+  paymentMethod?: TaxPaymentMethod;
+  vatRate?: VatRate;
+  receiptImages?: ReceiptImageAttachment[];
 }
 
 export interface Reservation {
@@ -80,6 +103,8 @@ export interface Reservation {
   status: BookingStatus;
   cancelFeeRevenueKrw?: number;
   cancelPenaltyCostKrw?: number;
+  salesInvoiceNo?: string;
+  salesVatRate?: VatRate;
   totalPriceUsd: number;
   totalPriceKrw: number;
   exchangeRate: number;
@@ -177,6 +202,11 @@ export interface MonthlyFixedCost {
   originalAmount: number;
   amountKrw: number;
   note?: string;
+  hasVatInvoice?: boolean;
+  invoiceNo?: string;
+  paymentMethod?: TaxPaymentMethod;
+  vatRate?: VatRate;
+  receiptImages?: ReceiptImageAttachment[];
 }
 
 export interface MasterPrice {

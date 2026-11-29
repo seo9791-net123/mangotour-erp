@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileArchive, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   COST_CATEGORIES,
   type CostCategory,
   type CostCurrency,
   type CostItem,
+  type MonthlyFixedCost,
   type Reservation,
 } from '../types/erp';
 import {
@@ -19,6 +20,7 @@ import {
   isBookingCancelled,
   recalculateCostItemsWithRates,
 } from '../utils/storage';
+import { TaxPackageModal } from './TaxPackageModal';
 
 const AutoSizeTitle: React.FC<{
   value: string;
@@ -50,6 +52,7 @@ const AutoSizeTitle: React.FC<{
 
 interface FinanceViewProps {
   reservations: Reservation[];
+  fixedCosts?: MonthlyFixedCost[];
   onUpdateReservation: (id: string, updates: Partial<Reservation>) => void;
 }
 
@@ -61,9 +64,11 @@ const CURRENCY_OPTIONS: Array<{ value: CostCurrency; label: string; symbol: stri
 
 export const FinanceView: React.FC<FinanceViewProps> = ({
   reservations,
+  fixedCosts = [],
   onUpdateReservation,
 }) => {
   const safeReservations = Array.isArray(reservations) ? reservations : [];
+  const [taxPackageOpen, setTaxPackageOpen] = useState(false);
 
   const activeReservations = useMemo(
     () => safeReservations.filter((r) => r && !isBookingCancelled(r)),
@@ -264,6 +269,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <span>전체 예약 환율 통일</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTaxPackageOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <FileArchive className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <span>베트남 회계사 전달용 패키지 생성</span>
+          </button>
         </div>
       </div>
 
@@ -703,6 +717,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {taxPackageOpen && (
+        <TaxPackageModal
+          reservations={reservations}
+          fixedCosts={fixedCosts}
+          onClose={() => setTaxPackageOpen(false)}
+        />
       )}
     </div>
   );

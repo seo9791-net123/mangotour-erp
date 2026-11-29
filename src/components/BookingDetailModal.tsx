@@ -3,6 +3,7 @@ import { CheckCircle2, Lock, Trash2, X } from 'lucide-react';
 import {
   BOOKING_STATUSES,
   COST_CATEGORIES,
+  VAT_RATES,
   type BookingStatus,
   type CostCategory,
   type CostCurrency,
@@ -11,6 +12,7 @@ import {
   type Reservation,
   type ScheduleItem,
   type UserRole,
+  type VatRate,
 } from '../types/erp';
 import {
   calculateReservationFinance,
@@ -24,8 +26,10 @@ import {
   recalculateCostItemsWithRates,
   resolveEffectiveBookingStatus,
 } from '../utils/storage';
+import { convertToVnd } from '../utils/taxUtils';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { CancelPenaltyModal } from './CancelPenaltyModal';
+import { TaxEvidenceFields } from './TaxEvidenceFields';
 
 interface BookingDetailModalProps {
   reservation: Reservation;
@@ -410,7 +414,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
             {canViewFinancials ? (
               <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-amber-50/40 border border-amber-200/70 rounded-xl p-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-amber-50/40 border border-amber-200/70 rounded-xl p-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       총 견적액 (USD)
@@ -436,6 +440,44 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <div className="px-3 py-2 text-sm font-mono font-semibold bg-white border border-slate-200 rounded-xl text-slate-800">
                       {formatKrw(reservation.totalPriceKrw)}
                     </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      매출 전자세금계산서 번호
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isAdmin}
+                      value={reservation.salesInvoiceNo || ''}
+                      onChange={(e) =>
+                        onUpdateReservation(reservation.id, {
+                          salesInvoiceNo: e.target.value,
+                        })
+                      }
+                      placeholder="예: VAT-2026-001"
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46] disabled:bg-slate-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      매출 부가세율 (VAT)
+                    </label>
+                    <select
+                      disabled={!isAdmin}
+                      value={reservation.salesVatRate ?? 8}
+                      onChange={(e) =>
+                        onUpdateReservation(reservation.id, {
+                          salesVatRate: Number(e.target.value) as VatRate,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs font-mono font-semibold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46] disabled:bg-slate-50"
+                    >
+                      {VAT_RATES.map((rate) => (
+                        <option key={rate} value={rate}>
+                          {rate}%
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -465,94 +507,114 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                               ? cost.category
                               : '기타';
 
+                        const vndAmount = convertToVnd(
+                          originalAmount,
+                          itemCurrency,
+                          currentKrwRate,
+                          currentVndRate
+                        );
+
                         return (
                           <div
                             key={cost.id}
-                            className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            className={`px-3.5 py-3 space-y-2 text-xs ${
                               cost.paid ? 'bg-emerald-50/25' : 'bg-white'
                             }`}
                           >
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <button
-                                type="button"
-                                disabled={!isAdmin}
-                                onClick={() => handleCostUpdate(cost.id, { paid: !cost.paid })}
-                                aria-label="지불 완료 토글"
-                                className={`inline-flex items-center justify-center w-5 h-5 rounded border shrink-0 ${
-                                  isAdmin ? 'cursor-pointer' : 'cursor-default opacity-80'
-                                } ${
-                                  cost.paid
-                                    ? 'bg-[#065F46] border-[#065F46] text-white'
-                                    : 'bg-white border-slate-300 text-transparent hover:border-[#065F46]'
-                                }`}
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                              </button>
-                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded whitespace-nowrap shrink-0">
-                                {normalizedCategory}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="font-semibold text-slate-800 truncate">{cost.title}</p>
-                                <p className="text-[10px] font-mono text-slate-400">
-                                  {cost.serviceDate || reservation.startDate}
-                                  {cost.note ? ` · ${cost.note}` : ''}
-                                </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  disabled={!isAdmin}
+                                  onClick={() => handleCostUpdate(cost.id, { paid: !cost.paid })}
+                                  aria-label="지불 완료 토글"
+                                  className={`inline-flex items-center justify-center w-5 h-5 rounded border shrink-0 ${
+                                    isAdmin ? 'cursor-pointer' : 'cursor-default opacity-80'
+                                  } ${
+                                    cost.paid
+                                      ? 'bg-[#065F46] border-[#065F46] text-white'
+                                      : 'bg-white border-slate-300 text-transparent hover:border-[#065F46]'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                </button>
+                                <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded whitespace-nowrap shrink-0">
+                                  {normalizedCategory}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-800 truncate">{cost.title}</p>
+                                  <p className="text-[10px] font-mono text-slate-400">
+                                    {cost.serviceDate || reservation.startDate}
+                                    {cost.note ? ` · ${cost.note}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <select
+                                  value={itemCurrency}
+                                  disabled={!isAdmin}
+                                  aria-label="원가 통화 선택"
+                                  onChange={(e) => {
+                                    const nextCur = e.target.value as CostCurrency;
+                                    const nextConv = convertCostAmount(
+                                      originalAmount,
+                                      nextCur,
+                                      currentKrwRate,
+                                      currentVndRate
+                                    );
+                                    handleCostUpdate(cost.id, {
+                                      currency: nextCur,
+                                      originalAmount,
+                                      costUsd: nextConv.costUsd,
+                                      costKrw: nextConv.costKrw,
+                                    });
+                                  }}
+                                  className="px-1.5 py-1 text-[11px] font-mono font-semibold bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46] cursor-pointer disabled:opacity-75 disabled:cursor-default"
+                                >
+                                  <option value="USD">USD</option>
+                                  <option value="VND">VND</option>
+                                  <option value="KRW">KRW</option>
+                                </select>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={itemCurrency === 'USD' ? 'any' : 1000}
+                                  disabled={!isAdmin}
+                                  value={originalAmount}
+                                  onChange={(e) => {
+                                    const nextAmt = Math.max(0, Number(e.target.value) || 0);
+                                    const nextConv = convertCostAmount(
+                                      nextAmt,
+                                      itemCurrency,
+                                      currentKrwRate,
+                                      currentVndRate
+                                    );
+                                    handleCostUpdate(cost.id, {
+                                      currency: itemCurrency,
+                                      originalAmount: nextAmt,
+                                      costUsd: nextConv.costUsd,
+                                      costKrw: nextConv.costKrw,
+                                    });
+                                  }}
+                                  className="w-24 px-2 py-1 text-right text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46] disabled:opacity-75"
+                                />
+                                <span className="w-24 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
+                                  {formatKrw(converted.costKrw)}
+                                </span>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <select
-                                value={itemCurrency}
-                                disabled={!isAdmin}
-                                aria-label="원가 통화 선택"
-                                onChange={(e) => {
-                                  const nextCur = e.target.value as CostCurrency;
-                                  const nextConv = convertCostAmount(
-                                    originalAmount,
-                                    nextCur,
-                                    currentKrwRate,
-                                    currentVndRate
-                                  );
-                                  handleCostUpdate(cost.id, {
-                                    currency: nextCur,
-                                    originalAmount,
-                                    costUsd: nextConv.costUsd,
-                                    costKrw: nextConv.costKrw,
-                                  });
-                                }}
-                                className="px-1.5 py-1 text-[11px] font-mono font-semibold bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:border-[#065F46] cursor-pointer disabled:opacity-75 disabled:cursor-default"
-                              >
-                                <option value="USD">USD</option>
-                                <option value="VND">VND</option>
-                                <option value="KRW">KRW</option>
-                              </select>
-                              <input
-                                type="number"
-                                min={0}
-                                step={itemCurrency === 'USD' ? 'any' : 1000}
-                                disabled={!isAdmin}
-                                value={originalAmount}
-                                onChange={(e) => {
-                                  const nextAmt = Math.max(0, Number(e.target.value) || 0);
-                                  const nextConv = convertCostAmount(
-                                    nextAmt,
-                                    itemCurrency,
-                                    currentKrwRate,
-                                    currentVndRate
-                                  );
-                                  handleCostUpdate(cost.id, {
-                                    currency: itemCurrency,
-                                    originalAmount: nextAmt,
-                                    costUsd: nextConv.costUsd,
-                                    costKrw: nextConv.costKrw,
-                                  });
-                                }}
-                                className="w-24 px-2 py-1 text-right text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46] disabled:opacity-75"
-                              />
-                              <span className="w-24 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
-                                {formatKrw(converted.costKrw)}
-                              </span>
-                            </div>
+                            <TaxEvidenceFields
+                              vndAmount={vndAmount}
+                              paymentMethod={cost.paymentMethod}
+                              hasVatInvoice={cost.hasVatInvoice}
+                              invoiceNo={cost.invoiceNo}
+                              vatRate={cost.vatRate}
+                              receiptImages={cost.receiptImages}
+                              readOnly={!isAdmin}
+                              onChange={(updates) => handleCostUpdate(cost.id, updates)}
+                            />
                           </div>
                         );
                       })}

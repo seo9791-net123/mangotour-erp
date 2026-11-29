@@ -19,3 +19,16 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .tax-print-page {
+    break-after: page;
+    page-break-after: always;
+    border: none !important;
+    padding: 0 !important;
+  }
+}

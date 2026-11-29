@@ -17,6 +17,8 @@ import {
   getCostItemOriginalAmount,
   isBookingCancelled,
 } from '../utils/storage';
+import { convertToVnd } from '../utils/taxUtils';
+import { TaxEvidenceFields } from './TaxEvidenceFields';
 
 interface DailyExpenseViewProps {
   reservations: Reservation[];
@@ -319,6 +321,19 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
     const currentCosts = Array.isArray(reservation.costItems) ? reservation.costItems : [];
     const nextCosts = currentCosts.map((c) =>
       c.id === costId ? { ...c, serviceDate: nextServiceDate } : c
+    );
+    onUpdateReservation(reservation.id, { costItems: nextCosts });
+  };
+
+  const handleUpdateCostEvidence = (
+    reservation: Reservation,
+    costId: string,
+    updates: Partial<CostItem>
+  ) => {
+    if (readOnly) return;
+    const currentCosts = Array.isArray(reservation.costItems) ? reservation.costItems : [];
+    const nextCosts = currentCosts.map((c) =>
+      c.id === costId ? { ...c, ...updates } : c
     );
     onUpdateReservation(reservation.id, { costItems: nextCosts });
   };
@@ -694,160 +709,186 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                   {items.map((item) => {
                     const { reservation, cost, category, currency, originalAmount, convertedKrw } =
                       item;
+                    const krwRate =
+                      Number(reservation.exchangeRate) > 0
+                        ? Number(reservation.exchangeRate)
+                        : DEFAULT_KRW_RATE;
+                    const vndRate =
+                      Number(reservation.vndExchangeRate) > 0
+                        ? Number(reservation.vndExchangeRate)
+                        : DEFAULT_VND_RATE;
+                    const vndAmount = convertToVnd(originalAmount, currency, krwRate, vndRate);
+
                     return (
                       <div
                         key={`${reservation.id}-${cost.id}`}
-                        className={`px-3 sm:px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 md:items-center gap-2.5 md:gap-3 transition-colors ${
+                        className={`px-3 sm:px-5 py-3.5 space-y-2 transition-colors ${
                           cost.paid ? 'bg-emerald-50/20' : 'bg-white hover:bg-slate-50/70'
                         }`}
                       >
-                        {/* 1. 진행 날짜(요일) */}
-                        <div className="md:col-span-2 flex items-center justify-between md:justify-start gap-2">
-                          <div className="flex flex-col gap-1">
-                            <span className="text-xs font-mono font-semibold text-slate-700 whitespace-nowrap">
-                              {formatShortDateWithWeekday(item.serviceDate)}
-                            </span>
-                            {!readOnly && (
-                              <input
-                                type="date"
-                                aria-label="진행 날짜 변경"
-                                value={item.serviceDate}
-                                onChange={(e) => {
-                                  if (!e.target.value) return;
-                                  handleChangeServiceDate(reservation, cost.id, e.target.value);
-                                }}
-                                className="px-1.5 py-0.5 text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:bg-white focus:border-[#065F46] w-28"
-                              />
+                        <div className="grid grid-cols-1 md:grid-cols-12 md:items-center gap-2.5 md:gap-3">
+                          {/* 1. 진행 날짜(요일) */}
+                          <div className="md:col-span-2 flex items-center justify-between md:justify-start gap-2">
+                            <div className="flex flex-col gap-1">
+                              <span className="text-xs font-mono font-semibold text-slate-700 whitespace-nowrap">
+                                {formatShortDateWithWeekday(item.serviceDate)}
+                              </span>
+                              {!readOnly && (
+                                <input
+                                  type="date"
+                                  aria-label="진행 날짜 변경"
+                                  value={item.serviceDate}
+                                  onChange={(e) => {
+                                    if (!e.target.value) return;
+                                    handleChangeServiceDate(reservation, cost.id, e.target.value);
+                                  }}
+                                  className="px-1.5 py-0.5 text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:bg-white focus:border-[#065F46] w-28"
+                                />
+                              )}
+                            </div>
+
+                            {/* Mobile quick status badge */}
+                            {readOnly ? (
+                              <span
+                                className={`md:hidden inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                                  cost.paid
+                                    ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {cost.paid ? '지불 완료' : '미지급'}
+                              </span>
+                            ) : (
+                              <label className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer select-none whitespace-nowrap shrink-0 bg-white border-slate-200">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cost.paid)}
+                                  onChange={(e) =>
+                                    handleTogglePaid(reservation, cost.id, e.target.checked)
+                                  }
+                                  className="w-4 h-4 accent-[#065F46] rounded cursor-pointer"
+                                />
+                                <span className={cost.paid ? 'text-[#065F46]' : 'text-slate-600'}>
+                                  {cost.paid ? '지불 완료' : '미지급'}
+                                </span>
+                              </label>
                             )}
                           </div>
 
-                          {/* Mobile quick status badge */}
-                          {readOnly ? (
-                            <span
-                              className={`md:hidden inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
-                                cost.paid
-                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
-                                  : 'bg-slate-50 border-slate-200 text-slate-600'
-                              }`}
-                            >
-                              {cost.paid ? '지불 완료' : '미지급'}
-                            </span>
-                          ) : (
-                            <label className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer select-none whitespace-nowrap shrink-0 bg-white border-slate-200">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(cost.paid)}
-                                onChange={(e) =>
-                                  handleTogglePaid(reservation, cost.id, e.target.checked)
-                                }
-                                className="w-4 h-4 accent-[#065F46] rounded cursor-pointer"
-                              />
-                              <span className={cost.paid ? 'text-[#065F46]' : 'text-slate-600'}>
-                                {cost.paid ? '지불 완료' : '미지급'}
-                              </span>
-                            </label>
-                          )}
-                        </div>
-
-                        {/* 2. 고객명(또는 상품명) */}
-                        <div className="md:col-span-3 min-w-0">
-                          {canOpenTourDetail ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenReservationDetail(reservation.id)}
-                              className="inline-flex items-center gap-1 text-xs font-bold text-[#065F46] hover:underline cursor-pointer max-w-full"
-                            >
-                              <span className="truncate">
+                          {/* 2. 고객명(또는 상품명) */}
+                          <div className="md:col-span-3 min-w-0">
+                            {canOpenTourDetail ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenReservationDetail(reservation.id)}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-[#065F46] hover:underline cursor-pointer max-w-full"
+                              >
+                                <span className="truncate">
+                                  {reservation.customerName} ({reservation.customerCount}인)
+                                </span>
+                                <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
+                              </button>
+                            ) : (
+                              <span className="block text-xs font-bold text-slate-800 truncate">
                                 {reservation.customerName} ({reservation.customerCount}인)
                               </span>
-                              <ExternalLink className="w-3 h-3 text-slate-400 shrink-0" />
-                            </button>
-                          ) : (
-                            <span className="block text-xs font-bold text-slate-800 truncate">
-                              {reservation.customerName} ({reservation.customerCount}인)
-                            </span>
-                          )}
-                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {reservation.productName}
-                          </p>
-                        </div>
+                            )}
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {reservation.productName}
+                            </p>
+                          </div>
 
-                        {/* 3. 카테고리 · 항목명 */}
-                        <div className="md:col-span-4 min-w-0">
-                          <div className="flex items-start gap-2">
-                            <span
-                              className={`px-2 py-0.5 text-[11px] font-semibold border rounded-md whitespace-nowrap shrink-0 mt-0.5 ${CATEGORY_BADGE_CLASS[category]}`}
-                            >
-                              {category}
-                            </span>
-                            <div className="min-w-0">
-                              <p
-                                className={`text-xs sm:text-sm font-semibold leading-snug ${
-                                  cost.paid ? 'text-slate-400 line-through' : 'text-slate-900'
+                          {/* 3. 카테고리 · 항목명 */}
+                          <div className="md:col-span-4 min-w-0">
+                            <div className="flex items-start gap-2">
+                              <span
+                                className={`px-2 py-0.5 text-[11px] font-semibold border rounded-md whitespace-nowrap shrink-0 mt-0.5 ${CATEGORY_BADGE_CLASS[category]}`}
+                              >
+                                {category}
+                              </span>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-xs sm:text-sm font-semibold leading-snug ${
+                                    cost.paid ? 'text-slate-400 line-through' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {cost.title}
+                                </p>
+                                {cost.note && (
+                                  <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                    {cost.note}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 4. 금액(통화) */}
+                          <div className="md:col-span-2 flex items-center justify-between md:block md:text-right font-mono whitespace-nowrap">
+                            <span className="md:hidden text-xs text-slate-400 font-sans">금액</span>
+                            <div>
+                              <div
+                                className={`text-sm font-bold ${
+                                  cost.paid ? 'text-slate-400' : 'text-slate-900'
                                 }`}
                               >
-                                {cost.title}
-                              </p>
-                              {cost.note && (
-                                <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                                  {cost.note}
-                                </p>
+                                {formatOriginalCurrency(originalAmount, currency)}
+                              </div>
+                              {currency !== 'KRW' && (
+                                <div className="text-[11px] text-slate-500">
+                                  환산 {formatKrw(convertedKrw)}
+                                </div>
                               )}
                             </div>
                           </div>
-                        </div>
 
-                        {/* 4. 금액(통화) */}
-                        <div className="md:col-span-2 flex items-center justify-between md:block md:text-right font-mono whitespace-nowrap">
-                          <span className="md:hidden text-xs text-slate-400 font-sans">금액</span>
-                          <div>
-                            <div
-                              className={`text-sm font-bold ${
-                                cost.paid ? 'text-slate-400' : 'text-slate-900'
-                              }`}
-                            >
-                              {formatOriginalCurrency(originalAmount, currency)}
-                            </div>
-                            {currency !== 'KRW' && (
-                              <div className="text-[11px] text-slate-500">
-                                환산 {formatKrw(convertedKrw)}
-                              </div>
+                          {/* 5. 지불 상태 체크박스 (Desktop) */}
+                          <div className="hidden md:flex md:col-span-1 justify-end">
+                            {readOnly ? (
+                              <span
+                                className={`inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                                  cost.paid
+                                    ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {cost.paid ? '지불 완료' : '미지급'}
+                              </span>
+                            ) : (
+                              <label
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none ${
+                                  cost.paid
+                                    ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                    : 'bg-white border-slate-300 text-slate-600 hover:border-[#065F46]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(cost.paid)}
+                                  onChange={(e) =>
+                                    handleTogglePaid(reservation, cost.id, e.target.checked)
+                                  }
+                                  className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
+                                />
+                                <span>{cost.paid ? '완료' : '지불'}</span>
+                              </label>
                             )}
                           </div>
                         </div>
 
-                        {/* 5. 지불 상태 체크박스 (Desktop) */}
-                        <div className="hidden md:flex md:col-span-1 justify-end">
-                          {readOnly ? (
-                            <span
-                              className={`inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
-                                cost.paid
-                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
-                                  : 'bg-slate-50 border-slate-200 text-slate-500'
-                              }`}
-                            >
-                              {cost.paid ? '지불 완료' : '미지급'}
-                            </span>
-                          ) : (
-                            <label
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none ${
-                                cost.paid
-                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
-                                  : 'bg-white border-slate-300 text-slate-600 hover:border-[#065F46]'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={Boolean(cost.paid)}
-                                onChange={(e) =>
-                                  handleTogglePaid(reservation, cost.id, e.target.checked)
-                                }
-                                className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
-                              />
-                              <span>{cost.paid ? '완료' : '지불'}</span>
-                            </label>
-                          )}
-                        </div>
+                        {/* Tax Evidence & Receipt Upload */}
+                        <TaxEvidenceFields
+                          vndAmount={vndAmount}
+                          paymentMethod={cost.paymentMethod}
+                          hasVatInvoice={cost.hasVatInvoice}
+                          invoiceNo={cost.invoiceNo}
+                          vatRate={cost.vatRate}
+                          receiptImages={cost.receiptImages}
+                          readOnly={readOnly}
+                          onChange={(updates) =>
+                            handleUpdateCostEvidence(reservation, cost.id, updates)
+                          }
+                        />
                       </div>
                     );
                   })}

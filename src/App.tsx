@@ -902,6 +902,7 @@ export default function App() {
               {activeTab === 'finance' && allowedTabs.includes('finance') && (
                 <FinanceView
                   reservations={reservations}
+                  fixedCosts={fixedCosts}
                   onUpdateReservation={handleUpdateReservation}
                 />
               )}

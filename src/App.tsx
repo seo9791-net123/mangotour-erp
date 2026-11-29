@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
+  Bell,
   CalendarCheck,
   CalendarDays,
   Database,
@@ -24,6 +25,7 @@ import { ExcelSheetView } from './components/ExcelSheetView';
 import { FinanceView } from './components/FinanceView';
 import { LoginView } from './components/LoginView';
 import { MasterPricesView } from './components/MasterPricesView';
+import { NotificationDashboardView } from './components/NotificationDashboardView';
 import { ProfitLossView } from './components/ProfitLossView';
 import { ScheduleView } from './components/ScheduleView';
 import { StaffManageView } from './components/StaffManageView';
@@ -81,6 +83,7 @@ import {
 import { useBodyScrollLock } from './utils/useBodyScrollLock';
 
 type MenuTab =
+  | 'dashboard'
   | 'schedule'
   | 'bookings'
   | 'daily-expenses'
@@ -91,14 +94,14 @@ type MenuTab =
   | 'staff';
 
 const ROLE_ALLOWED_TABS: Record<UserRole, MenuTab[]> = {
-  admin: ['schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'excel', 'staff'],
-  staff: ['bookings', 'master-prices', 'daily-expenses'],
+  admin: ['dashboard', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'excel', 'staff'],
+  staff: ['dashboard', 'bookings', 'master-prices', 'daily-expenses'],
   guide: ['daily-expenses'],
   accountant: ['pnl', 'daily-expenses'],
 };
 
 const ROLE_DEFAULT_TAB: Record<UserRole, MenuTab> = {
-  admin: 'schedule',
+  admin: 'dashboard',
   staff: 'bookings',
   guide: 'daily-expenses',
   accountant: 'pnl',
@@ -118,7 +121,7 @@ export default function App() {
   const [fixedCostsWarning, setFixedCostsWarning] = useState<string>('');
   const [activeTab, setActiveTab] = useState<MenuTab>(() => {
     const initialUser = loadAuthUser();
-    return initialUser ? ROLE_DEFAULT_TAB[initialUser.role] : 'schedule';
+    return initialUser ? ROLE_DEFAULT_TAB[initialUser.role] : 'dashboard';
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [detailReservationId, setDetailReservationId] = useState<string | null>(null);
@@ -630,6 +633,7 @@ export default function App() {
     label: string;
     icon: React.FC<{ className?: string }>;
   }> = [
+    { id: 'dashboard', label: '알림 대시보드', icon: Bell },
     { id: 'schedule', label: '월간 통합 스케줄', icon: CalendarDays },
     { id: 'bookings', label: '견적/예약 관리', icon: FileUp },
     { id: 'daily-expenses', label: '일자별 지출관리', icon: CalendarCheck },
@@ -648,6 +652,7 @@ export default function App() {
       : null;
 
   const pageTitleMap: Record<MenuTab, string> = {
+    dashboard: '알림 대시보드',
     schedule: '월간 통합 스케줄',
     bookings: '견적/예약 관리',
     'daily-expenses':
@@ -856,6 +861,14 @@ export default function App() {
             </div>
           ) : (
             <>
+              {activeTab === 'dashboard' && allowedTabs.includes('dashboard') && (
+                <NotificationDashboardView
+                  reservations={reservations}
+                  role={user.role}
+                  onOpenReservationDetail={(id) => setDetailReservationId(id)}
+                />
+              )}
+
               {activeTab === 'schedule' && allowedTabs.includes('schedule') && (
                 <ScheduleView
                   reservations={reservations}

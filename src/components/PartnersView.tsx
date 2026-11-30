@@ -1332,7 +1332,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                   </button>
                 </div>
 
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                {/* Desktop (>=769px): 5-column table */}
+                <div className="hidden min-[769px]:block overflow-x-auto border border-slate-200 rounded-xl">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
@@ -1437,6 +1438,136 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                       })}
                     </tbody>
                   </table>
+                </div>
+
+                {/* Mobile (<=768px): Stacked Card Layout */}
+                <div className="min-[769px]:hidden space-y-3">
+                  {ratesInput.map((row, idx) => {
+                    const { discountAmount, marginPercent } = calculateRateMetrics(
+                      row.normalPrice,
+                      row.netPrice
+                    );
+                    const isPositiveMargin = discountAmount >= 0;
+                    return (
+                      <div
+                        key={row.id}
+                        className="border border-slate-200 bg-slate-50/60 rounded-xl p-3.5 space-y-3"
+                      >
+                        {/* Row 1: 세부 항목명 (100% width) + 우측 삭제(X) 버튼 */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-semibold text-slate-500">
+                              세부 항목명 #{idx + 1}
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={row.itemName}
+                              onChange={(e) =>
+                                handleUpdateRateRow(row.id, { itemName: e.target.value })
+                              }
+                              placeholder="예: 주중 18홀 그린피, 디럭스룸"
+                              className="w-full flex-1 min-w-0 px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRateRow(row.id)}
+                              className="p-2.5 text-slate-400 hover:text-red-600 hover:bg-red-50 bg-white border border-slate-200 rounded-xl shrink-0 cursor-pointer"
+                              aria-label="항목 삭제"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Row 2: 통화 선택 (좌측 30%) + 일반 가격 공시가 (우측 70%) */}
+                        <div className="grid grid-cols-10 gap-2.5">
+                          <div className="col-span-3 space-y-1">
+                            <label className="block text-[11px] font-semibold text-slate-500">
+                              통화
+                            </label>
+                            <select
+                              value={row.currency}
+                              onChange={(e) =>
+                                handleUpdateRateRow(row.id, {
+                                  currency: e.target.value as PartnerCurrency,
+                                })
+                              }
+                              className="w-full px-2 py-2.5 text-sm font-mono font-semibold bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46]"
+                            >
+                              {PARTNER_CURRENCIES.map((cur) => (
+                                <option key={cur} value={cur}>
+                                  {cur}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-span-7 space-y-1">
+                            <label className="block text-[11px] font-semibold text-slate-500">
+                              일반 가격 (공시가)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode={row.currency === 'USD' ? 'decimal' : 'numeric'}
+                              min={0}
+                              step={row.currency === 'USD' ? 'any' : 1000}
+                              value={row.normalPrice || ''}
+                              onChange={(e) =>
+                                handleUpdateRateRow(row.id, {
+                                  normalPrice: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="0"
+                              className="w-full px-3 py-2.5 text-sm text-right font-mono tabular-nums bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46]"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Row 3: 실 구매가 특약가 (좌측 60%) + 자동 계산 할인액/마진율 배지 (우측 40%) */}
+                        <div className="grid grid-cols-10 gap-2.5 items-end">
+                          <div className="col-span-6 space-y-1">
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              실 구매가 (특약가)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode={row.currency === 'USD' ? 'decimal' : 'numeric'}
+                              min={0}
+                              step={row.currency === 'USD' ? 'any' : 1000}
+                              value={row.netPrice || ''}
+                              onChange={(e) =>
+                                handleUpdateRateRow(row.id, {
+                                  netPrice: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="0"
+                              className="w-full px-3 py-2.5 text-sm text-right font-mono tabular-nums font-bold text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46]"
+                            />
+                          </div>
+                          <div className="col-span-4 space-y-1">
+                            <span className="block text-[11px] font-semibold text-slate-500 text-right">
+                              할인 · 마진율
+                            </span>
+                            <div
+                              className={`w-full px-2.5 py-2 rounded-xl border text-right font-mono tabular-nums leading-tight ${
+                                isPositiveMargin
+                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                  : 'bg-red-50 border-red-200 text-red-600'
+                              }`}
+                            >
+                              <div className="text-xs font-bold break-all">
+                                {formatMoneyByCurrency(discountAmount, row.currency)}
+                              </div>
+                              <div className="text-[11px] font-semibold opacity-90">
+                                {marginPercent.toFixed(1)}%
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

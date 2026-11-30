@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BarChart3,
   Bell,
+  Building2,
   CalendarCheck,
   CalendarDays,
   Database,
@@ -26,6 +27,7 @@ import { FinanceView } from './components/FinanceView';
 import { LoginView } from './components/LoginView';
 import { MasterPricesView } from './components/MasterPricesView';
 import { NotificationDashboardView } from './components/NotificationDashboardView';
+import { PartnersView } from './components/PartnersView';
 import { ProfitLossView } from './components/ProfitLossView';
 import { ScheduleView } from './components/ScheduleView';
 import { StaffManageView } from './components/StaffManageView';
@@ -90,12 +92,13 @@ type MenuTab =
   | 'finance'
   | 'pnl'
   | 'master-prices'
+  | 'partners'
   | 'excel'
   | 'staff';
 
 const ROLE_ALLOWED_TABS: Record<UserRole, MenuTab[]> = {
-  admin: ['dashboard', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'excel', 'staff'],
-  staff: ['dashboard', 'bookings', 'master-prices', 'daily-expenses'],
+  admin: ['dashboard', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'partners', 'excel', 'staff'],
+  staff: ['dashboard', 'bookings', 'master-prices', 'partners', 'daily-expenses'],
   guide: ['daily-expenses'],
   accountant: ['pnl', 'daily-expenses'],
 };
@@ -640,6 +643,7 @@ export default function App() {
     { id: 'finance', label: '자금 및 정산 관리', icon: Wallet },
     { id: 'pnl', label: '재무/손익 관리', icon: BarChart3 },
     { id: 'master-prices', label: '단가표 관리', icon: Tags },
+    { id: 'partners', label: '협력사 관리', icon: Building2 },
     { id: 'excel', label: '엑셀 시트', icon: Sheet },
     { id: 'staff', label: '직원 권한 관리', icon: Users },
   ];
@@ -660,6 +664,7 @@ export default function App() {
     finance: '자금 및 정산 관리',
     pnl: '재무/손익 관리',
     'master-prices': '단가표 관리 (표준 원가)',
+    partners: '협력사 관리 (Partners)',
     excel: '엑셀 시트 (관리자 전용)',
     staff: '직원 권한 관리',
   };
@@ -927,6 +932,10 @@ export default function App() {
                   onUpdateMasterPrice={handleUpdateMasterPrice}
                   onDeleteMasterPrice={handleDeleteMasterPrice}
                 />
+              )}
+
+              {activeTab === 'partners' && allowedTabs.includes('partners') && (
+                <PartnersView onNotify={showToast} />
               )}
 
               {activeTab === 'excel' && allowedTabs.includes('excel') && (

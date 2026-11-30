@@ -670,7 +670,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="pwa-shell bg-slate-50 flex">
       {/* Left Sidebar (Desktop) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200">
         <div className="px-6 py-6 border-b border-slate-100">
@@ -742,8 +742,8 @@ export default function App() {
       {/* Mobile Sidebar Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden bg-slate-900/35">
-          <aside className="w-64 bg-white h-full border-r border-slate-200 flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <aside className="w-64 bg-white min-h-[100dvh] h-full border-r border-slate-200 flex flex-col">
+            <div className="px-5 pb-4 pwa-safe-drawer-top border-b border-slate-200 flex items-center justify-between">
               <span className="text-base font-bold text-slate-900">MANGO TOUR</span>
               <button
                 type="button"
@@ -753,7 +753,7 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-4 space-y-1.5">
+            <nav className="flex-1 overflow-y-auto p-4 space-y-1.5">
               {menuItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
@@ -775,7 +775,7 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-100">
+            <div className="p-4 pwa-safe-bottom border-t border-slate-100">
               <button
                 type="button"
                 onClick={handleLogout}
@@ -791,9 +791,9 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col min-h-[100dvh]">
         {/* Top Utility Header */}
-        <header className="bg-white border-b border-slate-200 px-3 sm:px-6 lg:px-10 py-3 sm:py-4 flex items-center justify-between gap-2 sm:gap-6">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 lg:px-10 pb-3 sm:pb-4 pwa-safe-header flex items-center justify-between gap-2 sm:gap-6">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -851,7 +851,7 @@ export default function App() {
         </header>
 
         {/* Viewport Content: Edge-to-edge on mobile, generous whitespace on desktop */}
-        <main className="flex-1 px-0 py-3 sm:p-6 lg:p-10 max-w-[1380px] w-full mx-auto">
+        <main className="flex-1 px-0 pt-3 sm:pt-6 lg:pt-10 sm:px-6 lg:px-10 pwa-safe-bottom max-w-[1380px] w-full mx-auto">
           {supabaseError && (
             <div className="mb-4 mx-3 sm:mx-0 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2.5">
               <AlertCircle className="w-4 h-4 text-[#D97706] shrink-0" />
@@ -986,7 +986,7 @@ export default function App() {
 
       {/* Subtle Bottom-Right Feedback Toast */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg">
+        <div className="fixed pwa-toast-bottom right-4 sm:right-6 z-50 px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg">
           {toastMessage}
         </div>
       )}

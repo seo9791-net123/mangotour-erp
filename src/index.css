@@ -3,12 +3,68 @@
 @layer base {
   html {
     font-family: 'Plus Jakarta Sans', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    min-height: 100dvh;
+    height: auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body {
+    min-height: 100dvh;
+    height: auto;
+    overflow-y: auto;
+    overflow-x: clip;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #root {
+    min-height: 100dvh;
+    height: auto;
   }
 
   .font-mono,
   .tabular-nums {
     font-family: 'JetBrains Mono', 'Noto Sans KR', monospace;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .pwa-shell {
+    min-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pwa-safe-header {
+    padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  }
+
+  .pwa-safe-drawer-top {
+    padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+  }
+
+  .pwa-safe-bottom {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pwa-toast-bottom {
+    bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 640px) {
+    .pwa-safe-header {
+      padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+    }
+
+    .pwa-safe-bottom {
+      padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .pwa-safe-bottom {
+      padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 }
 

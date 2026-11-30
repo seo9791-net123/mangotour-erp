@@ -78,7 +78,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ staffAccounts, onLogin }) 
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center px-2 sm:px-6 py-8 sm:py-12">
+    <div className="min-h-[100dvh] bg-slate-50 flex flex-col justify-center items-center px-2 sm:px-6 pwa-safe-header pwa-safe-bottom">
       <div className="w-full max-w-[420px]">
         <div className="text-center mb-6 sm:mb-8">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#065F46] text-white mb-4 shadow-sm">

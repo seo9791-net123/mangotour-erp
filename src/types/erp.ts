@@ -24,6 +24,7 @@ export const COST_CATEGORIES = [
   '가이드',
   '식사',
   '마사지/옵션',
+  '여행/자유여행',
   '기타',
 ] as const;
 export type CostCategory = (typeof COST_CATEGORIES)[number];
@@ -209,9 +210,19 @@ export interface MonthlyFixedCost {
   receiptImages?: ReceiptImageAttachment[];
 }
 
+export const MASTER_PRICE_REGIONS = [
+  '호치민',
+  '붕따우',
+  '무이네',
+  '나트랑',
+  '달랏',
+] as const;
+export type MasterPriceRegion = (typeof MASTER_PRICE_REGIONS)[number];
+
 export interface MasterPrice {
   id: string;
   createdAt?: string;
+  region?: string;
   category: CostCategory;
   keyword: string;
   vendorName?: string;

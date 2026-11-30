@@ -69,6 +69,7 @@ interface MonthlyBucket {
   guideKrw: number;
   mealKrw: number;
   massageOptionKrw: number;
+  travelFreeKrw: number;
   otherCostKrw: number;
   totalCostKrw: number;
   grossProfitKrw: number;
@@ -288,6 +289,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       guideKrw: 0,
       mealKrw: 0,
       massageOptionKrw: 0,
+      travelFreeKrw: 0,
       otherCostKrw: 0,
       totalCostKrw: 0,
       grossProfitKrw: 0,
@@ -344,6 +346,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
         else if (cat === '가이드') bucket.guideKrw += krw;
         else if (cat === '식사') bucket.mealKrw += krw;
         else if (cat === '마사지/옵션' || cat === '마사지') bucket.massageOptionKrw += krw;
+        else if (cat === '여행/자유여행') bucket.travelFreeKrw += krw;
         else bucket.otherCostKrw += krw;
       });
     });
@@ -368,6 +371,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       guideKrw: 0,
       mealKrw: 0,
       massageOptionKrw: 0,
+      travelFreeKrw: 0,
       otherCostKrw: 0,
       totalCostKrw: 0,
       grossProfitKrw: 0,
@@ -391,6 +395,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       totals.guideKrw += b.guideKrw;
       totals.mealKrw += b.mealKrw;
       totals.massageOptionKrw += b.massageOptionKrw;
+      totals.travelFreeKrw += b.travelFreeKrw;
       totals.otherCostKrw += b.otherCostKrw;
       totals.totalCostKrw += b.totalCostKrw;
       totals.grossProfitKrw += b.grossProfitKrw;
@@ -509,6 +514,11 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
         label: '  - 마사지/옵션',
         values: buckets.map((b) => b.massageOptionKrw),
         annual: totals.massageOptionKrw,
+      },
+      {
+        label: '  - 여행/자유여행',
+        values: buckets.map((b) => b.travelFreeKrw),
+        annual: totals.travelFreeKrw,
       },
       {
         label: '  - 기타(위약금 포함)',
@@ -1466,6 +1476,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
                       { key: 'guideKrw', label: '└ 가이드' },
                       { key: 'mealKrw', label: '└ 식사' },
                       { key: 'massageOptionKrw', label: '└ 마사지/옵션' },
+                      { key: 'travelFreeKrw', label: '└ 여행/자유여행' },
                       { key: 'otherCostKrw', label: '└ 기타 (위약금 포함)' },
                     ] as const
                   ).map((costRow) => (

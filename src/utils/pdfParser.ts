@@ -100,6 +100,9 @@ export function normalizeCostCategory(rawCategory: string, title = ''): CostCate
 
   if (/(식사|조식|중식|석식|런치|디너|만찬|특식|뷔페)/i.test(combined)) return '식사';
   if (/(마사지|스파|옵션|테라피|아로마|이발|크루즈)/i.test(combined)) return '마사지/옵션';
+  if (/(자유여행|시내투어|관광|입장권|입장료|일일투어|투어패키지|케이블카|보트|호핑)/i.test(combined)) {
+    return '여행/자유여행';
+  }
   if (/(숙박|호텔|리조트|객실|트윈|스위트)/i.test(combined)) return '숙박';
   if (/(차량|리무진|솔라티|버스|세단|렌트|픽업|샌딩|기사|유류)/i.test(combined)) return '차량';
   if (/(가이드|인솔)/i.test(combined)) return '가이드';

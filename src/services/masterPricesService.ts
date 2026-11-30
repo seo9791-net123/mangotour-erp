@@ -7,6 +7,7 @@ import {
 } from '../types/erp';
 
 const MASTER_PRICES_LOCAL_KEY = 'mango_tour_erp_master_prices_v1';
+const MASTER_PRICE_REGIONS_LOCAL_KEY = 'mango_tour_erp_master_price_regions_v1';
 
 export const MASTER_PRICES_SETUP_SQL = `-- 1) bookings 테이블에 VND 환율 컬럼 추가
 ALTER TABLE public.bookings
@@ -16,6 +17,7 @@ ADD COLUMN IF NOT EXISTS exchange_rate_vnd numeric DEFAULT 25400;
 CREATE TABLE IF NOT EXISTS public.master_prices (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at timestamptz DEFAULT now(),
+  region text DEFAULT '',
   category text NOT NULL DEFAULT '기타',
   keyword text NOT NULL,
   vendor_name text DEFAULT '',
@@ -24,6 +26,9 @@ CREATE TABLE IF NOT EXISTS public.master_prices (
   currency text NOT NULL DEFAULT 'USD',
   note text DEFAULT ''
 );
+
+ALTER TABLE public.master_prices
+ADD COLUMN IF NOT EXISTS region text DEFAULT '';
 
 -- 3) RLS / anon 권한 허용
 ALTER TABLE public.master_prices ENABLE ROW LEVEL SECURITY;
@@ -37,6 +42,7 @@ CREATE POLICY "Allow all on master_prices"
 export interface SupabaseMasterPriceRow {
   id: string;
   created_at?: string | null;
+  region?: string | null;
   category?: string | null;
   keyword?: string | null;
   item_name?: string | null;
@@ -66,10 +72,46 @@ function normalizeCurrency(raw: unknown): CostCurrency {
   return 'USD';
 }
 
-export function mapRowToMasterPrice(row: SupabaseMasterPriceRow): MasterPrice {
+function normalizeRegion(raw: unknown): string {
+  return String(raw || '').trim();
+}
+
+function loadLocalRegionMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(MASTER_PRICE_REGIONS_LOCAL_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function setLocalRegionEntry(id: string, region: string): void {
+  try {
+    const map = loadLocalRegionMap();
+    if (region) {
+      map[id] = region;
+    } else {
+      delete map[id];
+    }
+    localStorage.setItem(MASTER_PRICE_REGIONS_LOCAL_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function mapRowToMasterPrice(
+  row: SupabaseMasterPriceRow,
+  fallbackRegionMap?: Record<string, string>
+): MasterPrice {
+  const id = String(row?.id || '');
+  const dbRegion = normalizeRegion(row?.region);
+  const fallbackRegion = fallbackRegionMap ? normalizeRegion(fallbackRegionMap[id]) : '';
   return {
-    id: String(row?.id || ''),
+    id,
     createdAt: row?.created_at || new Date().toISOString(),
+    region: dbRegion || fallbackRegion,
     category: normalizeCategory(row?.category),
     keyword: String(row?.keyword ?? row?.item_name ?? row?.name ?? '').trim(),
     vendorName: String(row?.vendor_name ?? row?.vendor ?? '').trim(),
@@ -147,14 +189,18 @@ export async function fetchMasterPrices(): Promise<{
     };
   }
 
+  const fallbackRegionMap = loadLocalRegionMap();
   const mapped = (Array.isArray(data) ? data : []).map((r) =>
-    mapRowToMasterPrice(r as SupabaseMasterPriceRow)
+    mapRowToMasterPrice(r as SupabaseMasterPriceRow, fallbackRegionMap)
   );
   saveLocalMasterPrices(mapped);
   return { items: mapped };
 }
 
 export async function createMasterPrice(item: MasterPrice): Promise<MasterPrice> {
+  const region = normalizeRegion(item.region);
+  setLocalRegionEntry(item.id, region);
+
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase 미연결');
   }
@@ -162,6 +208,7 @@ export async function createMasterPrice(item: MasterPrice): Promise<MasterPrice>
   const fullPayload = {
     id: item.id,
     created_at: item.createdAt || new Date().toISOString(),
+    region,
     category: item.category,
     keyword: item.keyword,
     vendor_name: item.vendorName || '',
@@ -178,10 +225,37 @@ export async function createMasterPrice(item: MasterPrice): Promise<MasterPrice>
     .single();
 
   if (!first.error) {
-    return mapRowToMasterPrice((first.data || fullPayload) as SupabaseMasterPriceRow);
+    return mapRowToMasterPrice(
+      (first.data || fullPayload) as SupabaseMasterPriceRow,
+      { [item.id]: region }
+    );
   }
 
   if (isMissingColumnError(first.error)) {
+    const withoutRegionPayload = {
+      id: item.id,
+      created_at: item.createdAt || new Date().toISOString(),
+      category: item.category,
+      keyword: item.keyword,
+      vendor_name: item.vendorName || '',
+      weekday_price: Number(item.weekdayPrice) || 0,
+      weekend_price: Number(item.weekendPrice) || 0,
+      currency: item.currency,
+      note: item.note || '',
+    };
+    const retryWithoutRegion = await supabase
+      .from('master_prices')
+      .insert(withoutRegionPayload)
+      .select('*')
+      .single();
+
+    if (!retryWithoutRegion.error) {
+      return mapRowToMasterPrice(
+        (retryWithoutRegion.data || withoutRegionPayload) as SupabaseMasterPriceRow,
+        { [item.id]: region }
+      );
+    }
+
     const minimalPayload = {
       id: item.id,
       category: item.category,
@@ -197,7 +271,10 @@ export async function createMasterPrice(item: MasterPrice): Promise<MasterPrice>
       .single();
 
     if (!retry.error) {
-      return mapRowToMasterPrice((retry.data || minimalPayload) as SupabaseMasterPriceRow);
+      return mapRowToMasterPrice(
+        (retry.data || minimalPayload) as SupabaseMasterPriceRow,
+        { [item.id]: region }
+      );
     }
     throw new Error(formatMasterPriceSupabaseError('등록', retry.error));
   }
@@ -206,11 +283,15 @@ export async function createMasterPrice(item: MasterPrice): Promise<MasterPrice>
 }
 
 export async function updateMasterPrice(item: MasterPrice): Promise<MasterPrice> {
+  const region = normalizeRegion(item.region);
+  setLocalRegionEntry(item.id, region);
+
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase 미연결');
   }
 
   const fullPayload = {
+    region,
     category: item.category,
     keyword: item.keyword,
     vendor_name: item.vendorName || '',
@@ -228,10 +309,36 @@ export async function updateMasterPrice(item: MasterPrice): Promise<MasterPrice>
     .single();
 
   if (!first.error) {
-    return mapRowToMasterPrice((first.data || { ...fullPayload, id: item.id }) as SupabaseMasterPriceRow);
+    return mapRowToMasterPrice(
+      (first.data || { ...fullPayload, id: item.id }) as SupabaseMasterPriceRow,
+      { [item.id]: region }
+    );
   }
 
   if (isMissingColumnError(first.error)) {
+    const withoutRegionPayload = {
+      category: item.category,
+      keyword: item.keyword,
+      vendor_name: item.vendorName || '',
+      weekday_price: Number(item.weekdayPrice) || 0,
+      weekend_price: Number(item.weekendPrice) || 0,
+      currency: item.currency,
+      note: item.note || '',
+    };
+    const retryWithoutRegion = await supabase
+      .from('master_prices')
+      .update(withoutRegionPayload)
+      .eq('id', item.id)
+      .select('*')
+      .single();
+
+    if (!retryWithoutRegion.error) {
+      return mapRowToMasterPrice(
+        (retryWithoutRegion.data || { ...withoutRegionPayload, id: item.id }) as SupabaseMasterPriceRow,
+        { [item.id]: region }
+      );
+    }
+
     const minimalPayload = {
       category: item.category,
       keyword: item.keyword,
@@ -248,7 +355,8 @@ export async function updateMasterPrice(item: MasterPrice): Promise<MasterPrice>
 
     if (!retry.error) {
       return mapRowToMasterPrice(
-        (retry.data || { ...minimalPayload, id: item.id }) as SupabaseMasterPriceRow
+        (retry.data || { ...minimalPayload, id: item.id }) as SupabaseMasterPriceRow,
+        { [item.id]: region }
       );
     }
     throw new Error(formatMasterPriceSupabaseError('수정', retry.error));
@@ -258,6 +366,7 @@ export async function updateMasterPrice(item: MasterPrice): Promise<MasterPrice>
 }
 
 export async function deleteMasterPrice(id: string): Promise<void> {
+  setLocalRegionEntry(id, '');
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase 미연결');
   }

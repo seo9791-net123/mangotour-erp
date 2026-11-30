@@ -110,6 +110,7 @@ const CATEGORY_BADGE_CLASS: Record<CostCategory, string> = {
   숙박: 'bg-indigo-50 text-indigo-800 border-indigo-200',
   식사: 'bg-orange-50 text-orange-800 border-orange-200',
   '마사지/옵션': 'bg-purple-50 text-purple-800 border-purple-200',
+  '여행/자유여행': 'bg-teal-50 text-teal-800 border-teal-200',
   기타: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 
@@ -184,7 +185,8 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
       숙박: 4,
       식사: 5,
       '마사지/옵션': 6,
-      기타: 7,
+      '여행/자유여행': 7,
+      기타: 8,
     };
 
     return flattened.sort((a, b) => {

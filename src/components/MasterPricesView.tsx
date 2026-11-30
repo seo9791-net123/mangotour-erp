@@ -12,9 +12,11 @@ import {
 } from 'lucide-react';
 import {
   COST_CATEGORIES,
+  MASTER_PRICE_REGIONS,
   type CostCategory,
   type CostCurrency,
   type MasterPrice,
+  type MasterPriceRegion,
 } from '../types/erp';
 import { generateUuid } from '../utils/pdfParser';
 import { formatKrw, formatUsd } from '../utils/storage';
@@ -48,7 +50,16 @@ const CATEGORY_BADGE_CLASS: Record<CostCategory, string> = {
   가이드: 'bg-emerald-50 text-[#065F46] border-emerald-200',
   식사: 'bg-orange-50 text-orange-800 border-orange-200',
   '마사지/옵션': 'bg-purple-50 text-purple-800 border-purple-200',
+  '여행/자유여행': 'bg-teal-50 text-teal-800 border-teal-200',
   기타: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+const REGION_BADGE_CLASS: Record<MasterPriceRegion, string> = {
+  호치민: 'bg-emerald-50 text-[#065F46] border-emerald-200',
+  붕따우: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+  무이네: 'bg-orange-50 text-orange-800 border-orange-200',
+  나트랑: 'bg-sky-50 text-sky-800 border-sky-200',
+  달랏: 'bg-rose-50 text-rose-800 border-rose-200',
 };
 
 export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
@@ -60,12 +71,14 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
 }) => {
   const safePrices = Array.isArray(masterPrices) ? masterPrices : [];
 
+  const [regionFilter, setRegionFilter] = useState<'전체' | MasterPriceRegion>('전체');
   const [categoryFilter, setCategoryFilter] = useState<'전체' | CostCategory>('전체');
   const [searchQuery, setSearchQuery] = useState('');
   const [showSqlBox, setShowSqlBox] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
   // Add form state
+  const [newRegion, setNewRegion] = useState<string>('호치민');
   const [newCategory, setNewCategory] = useState<CostCategory>('골프장');
   const [newKeyword, setNewKeyword] = useState('');
   const [newVendor, setNewVendor] = useState('');
@@ -84,12 +97,15 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return safePrices.filter((item) => {
       if (!item) return false;
+      if (regionFilter !== '전체' && (item.region || '').trim() !== regionFilter) {
+        return false;
+      }
       if (categoryFilter !== '전체' && item.category !== categoryFilter) return false;
       if (!q) return true;
-      const hay = `${item.keyword} ${item.vendorName || ''} ${item.category} ${item.note || ''}`.toLowerCase();
+      const hay = `${item.region || ''} ${item.keyword} ${item.vendorName || ''} ${item.category} ${item.note || ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [safePrices, categoryFilter, searchQuery]);
+  }, [safePrices, regionFilter, categoryFilter, searchQuery]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +128,7 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
       const item: MasterPrice = {
         id: generateUuid(),
         createdAt: new Date().toISOString(),
+        region: newRegion.trim(),
         category: newCategory,
         keyword: trimmedKw,
         vendorName: newVendor.trim(),
@@ -146,6 +163,7 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
     if (!editDraft.keyword.trim()) return;
     await onUpdateMasterPrice({
       ...editDraft,
+      region: (editDraft.region || '').trim(),
       keyword: editDraft.keyword.trim(),
       vendorName: (editDraft.vendorName || '').trim(),
       weekdayPrice: Math.max(0, Number(editDraft.weekdayPrice) || 0),
@@ -220,7 +238,25 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
         </div>
 
         <form onSubmit={handleCreate} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                지역
+              </label>
+              <select
+                value={newRegion}
+                onChange={(e) => setNewRegion(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46]"
+              >
+                <option value="">공통</option>
+                {MASTER_PRICE_REGIONS.map((region) => (
+                  <option key={region} value={region}>
+                    {region}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                 카테고리
@@ -344,8 +380,43 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
 
       {/* Master Prices Table */}
       <section className="bg-white border-y sm:border border-slate-200 rounded-none sm:rounded-2xl overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 mr-1">지역</span>
+              {(['전체', ...MASTER_PRICE_REGIONS] as const).map((region) => {
+                const active = regionFilter === region;
+                return (
+                  <button
+                    key={region}
+                    type="button"
+                    onClick={() => setRegionFilter(region)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#065F46] text-white border-[#065F46]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {region}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="지역, 키워드, 거래처, 비고 검색..."
+                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl w-full focus:outline-none focus:bg-white focus:border-[#065F46]"
+              />
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-400 mr-1">카테고리</span>
             {(['전체', ...COST_CATEGORIES] as const).map((cat) => {
               const active = categoryFilter === cat;
               return (
@@ -364,24 +435,14 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
               );
             })}
           </div>
-
-          <div className="relative w-full sm:w-60">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="키워드, 거래처, 비고 검색..."
-              className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl w-full focus:outline-none focus:bg-white focus:border-[#065F46]"
-            />
-          </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">카테고리</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">지역</th>
+                <th className="py-3 px-4 whitespace-nowrap">카테고리</th>
                 <th className="py-3 px-4 whitespace-nowrap">매칭 키워드 · 거래처</th>
                 <th className="py-3 px-4 whitespace-nowrap">통화</th>
                 <th className="py-3 px-4 whitespace-nowrap text-right">주중 원가 (월~목)</th>
@@ -393,7 +454,7 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredPrices.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     등록된 표준 단가가 없습니다. 상단에서 거래처/항목별 단가를 등록해 주세요.
                   </td>
                 </tr>
@@ -405,6 +466,25 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                     return (
                       <tr key={item.id} className="bg-emerald-50/30">
                         <td className="py-3 px-4 sm:px-6 whitespace-nowrap">
+                          <select
+                            value={editDraft.region || ''}
+                            onChange={(e) =>
+                              setEditDraft({
+                                ...editDraft,
+                                region: e.target.value,
+                              })
+                            }
+                            className="px-2 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
+                          >
+                            <option value="">공통</option>
+                            {MASTER_PRICE_REGIONS.map((region) => (
+                              <option key={region} value={region}>
+                                {region}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
                           <select
                             value={editDraft.category}
                             onChange={(e) =>
@@ -524,9 +604,23 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                     );
                   }
 
+                  const regionText = (item.region || '').trim();
+                  const regionBadgeClass = (MASTER_PRICE_REGIONS as readonly string[]).includes(
+                    regionText
+                  )
+                    ? REGION_BADGE_CLASS[regionText as MasterPriceRegion]
+                    : 'bg-slate-100 text-slate-500 border-slate-200';
+
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 px-4 sm:px-6 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[11px] font-semibold border rounded-md ${regionBadgeClass}`}
+                        >
+                          {regionText || '공통'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
                         <span
                           className={`inline-block px-2 py-0.5 text-[11px] font-semibold border rounded-md ${
                             CATEGORY_BADGE_CLASS[item.category]

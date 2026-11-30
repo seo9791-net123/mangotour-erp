@@ -793,7 +793,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col min-h-[100dvh]">
         {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 lg:px-10 pb-3 sm:pb-4 pwa-safe-header flex items-center justify-between gap-2 sm:gap-6">
+        <header className="sticky top-0 z-30 bg-[#ffffff] border-b border-slate-200 px-3 sm:px-6 lg:px-10 pb-3 sm:pb-4 pwa-safe-header flex items-center justify-between gap-2 sm:gap-6">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"

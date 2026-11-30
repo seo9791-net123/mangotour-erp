@@ -208,6 +208,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
 
   // Two-step inline delete confirmation (avoids window.confirm)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmModalDelete, setConfirmModalDelete] = useState<boolean>(false);
 
   // Local fallback toast if parent onNotify is not passed
   const [localToast, setLocalToast] = useState<string>('');
@@ -319,6 +320,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
     setRatesInput([createEmptyRateRow()]);
     setNotesInput('');
     setFormError('');
+    setConfirmModalDelete(false);
     resetCardScanner();
     setFormOpen(true);
   };
@@ -341,6 +343,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
     );
     setNotesInput(partner.notes || '');
     setFormError('');
+    setConfirmModalDelete(false);
     resetCardScanner();
     setFormOpen(true);
   };
@@ -549,6 +552,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
 
   const handleDeletePartner = async (partner: Partner) => {
     setConfirmDeleteId(null);
+    setConfirmModalDelete(false);
+    if (editingId === partner.id) {
+      setFormOpen(false);
+      setEditingId(null);
+    }
     setPartners((prev) => prev.filter((p) => p.id !== partner.id));
     const res = await deletePartner(partner.id);
     if (res.warning) setDbWarning(res.warning);
@@ -868,14 +876,15 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                       </h3>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => openEditModal(partner)}
-                        className="p-1.5 text-slate-500 hover:text-[#065F46] hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-[#065F46] bg-slate-50 hover:bg-emerald-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                         aria-label="협력사 수정"
                       >
-                        <Edit3 className="w-4 h-4" />
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>수정</span>
                       </button>
 
                       {confirmDeleteId === partner.id ? (
@@ -883,7 +892,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                           <button
                             type="button"
                             onClick={() => handleDeletePartner(partner)}
-                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg whitespace-nowrap cursor-pointer"
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg whitespace-nowrap cursor-pointer"
                           >
                             삭제 확인
                           </button>
@@ -899,10 +908,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(partner.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:text-red-700 bg-red-50/70 hover:bg-red-100 border border-red-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                           aria-label="협력사 삭제"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>삭제</span>
                         </button>
                       )}
                     </div>
@@ -1448,21 +1458,62 @@ export const PartnersView: React.FC<PartnersViewProps> = ({ onNotify }) => {
                 <p className="text-xs font-medium text-red-600">{formError}</p>
               )}
 
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl cursor-pointer"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl cursor-pointer disabled:opacity-50"
-                >
-                  {saving ? '저장 중...' : editingId ? '수정 저장' : '협력사 저장'}
-                </button>
+              <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {editingId && (
+                    confirmModalDelete ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => {
+                            const target = partners.find((p) => p.id === editingId);
+                            if (target) {
+                              void handleDeletePartner(target);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>삭제 확인</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmModalDelete(false)}
+                          className="px-3 py-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl whitespace-nowrap cursor-pointer"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmModalDelete(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl whitespace-nowrap cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>협력사 삭제</span>
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setFormOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl cursor-pointer"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-5 py-2 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl cursor-pointer disabled:opacity-50"
+                  >
+                    {saving ? '저장 중...' : editingId ? '수정 저장' : '협력사 저장'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

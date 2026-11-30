@@ -60,7 +60,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const cleanBase64 = rawData.includes(',') ? rawData.split(',')[1] : rawData;
 
     const systemInstruction = `당신은 베트남 여행사 '망고투어(MANGO TOUR)'의 다국어(한국어·영어·베트남어) 명함 OCR 및 협력사 정보 추출 AI입니다.
-첨부된 명함 사진(또는 캡처 이미지)을 판독하여 아래 JSON 구조로 정확히 추출하세요.
+첨부된 명함 사진(또는 캡처 이미지)을 판독하여 아래 JSON 구조로 정확히 추출하세요. 명함 사진이 90도/180도 회전되었거나 기울어져 있더라도 방향을 보정해 판독하세요.
 
 [추출 규칙]
 1. companyName: 회사명, 골프장명, 호텔명, 리조트명, 식당명, 차량업체명 등 협력사 이름. (로고·상단에 표기된 정식 명칭)
@@ -70,8 +70,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
    - "가이드" (투어 가이드, 인솔자, 프리랜서 가이드)
    - "골프장" (골프장, CC, Golf Club, Golf & Country Club)
    - "식당/기타" (식당, 레스토랑, 마사지/스파, 옵션 투어, 기타 업체)
-3. region: 명함 주소나 지역명을 보고 해당 지역이 명확하면 다음 중 하나로 반환 (불명확하면 빈 문자열 ""):
-   "호치민" | "붕따우" | "무이네" | "나트랑" | "달랏" | ""
+3. region: 명함 주소나 지역명을 보고 해당 지역이 명확하면 다음 중 하나로 반환 (불명확하면 "미지정"):
+   "호치민" | "붕따우" | "무이네" | "나트랑" | "달랏" | "미지정"
    (참고: Ho Chi Minh, Saigon, HCMC, Binh Duong, Dong Nai, Long Thanh -> "호치민")
 4. contactPerson: 담당자 성함 (한국어/영어/베트남어 이름). 없으면 "".
 5. position: 직책/직급 (예: Sales Manager, 부장, 팀장, Director 등). 없으면 "".
@@ -108,7 +108,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             },
             region: {
               type: Type.STRING,
-              enum: ['호치민', '붕따우', '무이네', '나트랑', '달랏', ''],
+              enum: ['호치민', '붕따우', '무이네', '나트랑', '달랏', '미지정'],
             },
             contactPerson: { type: Type.STRING },
             position: { type: Type.STRING },
@@ -120,6 +120,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           required: [
             'companyName',
             'category',
+            'region',
             'contactPerson',
             'position',
             'phone',
@@ -151,6 +152,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       memo?: string;
     };
 
+    const rawRegion = String(parsed.region || '').trim();
+    const normalizedRegion = rawRegion === '미지정' ? '' : rawRegion;
     const normalizedPhone = String(parsed.phone || '').trim();
     const normalizedZalo = String(parsed.zalo || '').trim() || normalizedPhone;
 
@@ -158,7 +161,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       data: {
         companyName: String(parsed.companyName || '').trim(),
         category: String(parsed.category || '식당/기타').trim(),
-        region: String(parsed.region || '').trim(),
+        region: normalizedRegion,
         contactPerson: String(parsed.contactPerson || '').trim(),
         position: String(parsed.position || '').trim(),
         phone: normalizedPhone,

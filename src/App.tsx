@@ -15,7 +15,6 @@ import {
   Sheet,
   Sparkles,
   Tags,
-  TrendingUp,
   Users,
   Wallet,
   X,
@@ -34,7 +33,6 @@ import { PartnersView } from './components/PartnersView';
 import { ProfitLossView } from './components/ProfitLossView';
 import { ScheduleView } from './components/ScheduleView';
 import { StaffManageView } from './components/StaffManageView';
-import { VisitorAnalyticsView } from './components/VisitorAnalyticsView';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabase';
 import {
   createAppUser,
@@ -106,7 +104,6 @@ import { useBodyScrollLock } from './utils/useBodyScrollLock';
 
 type MenuTab =
   | 'dashboard'
-  | 'visitor-analytics'
   | 'schedule'
   | 'bookings'
   | 'daily-expenses'
@@ -119,8 +116,8 @@ type MenuTab =
   | 'staff';
 
 const ROLE_ALLOWED_TABS: Record<UserRole, MenuTab[]> = {
-  admin: ['dashboard', 'visitor-analytics', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'partners', 'crm', 'excel', 'staff'],
-  staff: ['dashboard', 'visitor-analytics', 'bookings', 'daily-expenses', 'pnl', 'master-prices', 'partners', 'crm'],
+  admin: ['dashboard', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'partners', 'crm', 'excel', 'staff'],
+  staff: ['dashboard', 'bookings', 'daily-expenses', 'pnl', 'master-prices', 'partners', 'crm'],
   guide: ['daily-expenses'],
   accountant: ['pnl', 'daily-expenses'],
 };
@@ -778,7 +775,6 @@ export default function App() {
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'dashboard', label: '알림 대시보드', icon: Bell },
-    { id: 'visitor-analytics', label: '방문자·이동경로 분석', icon: TrendingUp },
     { id: 'schedule', label: '월간 통합 스케줄', icon: CalendarDays },
     { id: 'bookings', label: '견적/예약 관리', icon: FileUp },
     { id: 'daily-expenses', label: '일자별 지출관리', icon: CalendarCheck },
@@ -804,7 +800,6 @@ export default function App() {
 
   const pageTitleMap: Record<MenuTab, string> = {
     dashboard: '알림 대시보드',
-    'visitor-analytics': '📊 홈페이지 방문자 & 고객 이동경로',
     schedule: '월간 통합 스케줄',
     bookings: '견적/예약 관리',
     'daily-expenses':
@@ -1021,10 +1016,6 @@ export default function App() {
                   role={user.role}
                   onOpenReservationDetail={(id) => setDetailReservationId(id)}
                 />
-              )}
-
-              {activeTab === 'visitor-analytics' && allowedTabs.includes('visitor-analytics') && (
-                <VisitorAnalyticsView />
               )}
 
               {activeTab === 'schedule' && allowedTabs.includes('schedule') && (

@@ -62,6 +62,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [previewQuote, setPreviewQuote] = useState<ParsedQuoteResult | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [monthFilter, setMonthFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
   const [cancelTarget, setCancelTarget] = useState<Reservation | null>(null);
 
@@ -146,9 +147,41 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     ? previewQuote.includedCostItems
     : [];
 
+  const monthFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    safeReservations.forEach((r) => {
+      if (!r || typeof r.startDate !== 'string') return;
+      const ym = r.startDate.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        counts.set(ym, (counts.get(ym) || 0) + 1);
+      }
+    });
+
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    for (let m = curMonth; m <= 12; m += 1) {
+      const ym = `${curYear}-${String(m).padStart(2, '0')}`;
+      if (!counts.has(ym)) counts.set(ym, 0);
+    }
+    for (let m = 1; m <= 12; m += 1) {
+      const ym = `${curYear + 1}-${String(m).padStart(2, '0')}`;
+      if (!counts.has(ym)) counts.set(ym, 0);
+    }
+
+    return Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ym, count]) => ({ ym, count }));
+  }, [safeReservations]);
+
   const filteredReservations = useMemo(() => {
     return safeReservations.filter((r) => {
       if (!r) return false;
+      if (monthFilter !== 'ALL') {
+        if (typeof r.startDate !== 'string' || !r.startDate.startsWith(monthFilter)) {
+          return false;
+        }
+      }
       const effectiveStatus = resolveEffectiveBookingStatus(r);
       if (statusFilter !== 'ALL' && effectiveStatus !== statusFilter) return false;
       if (!searchQuery.trim()) return true;
@@ -160,7 +193,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         (r.destination || '').toLowerCase().includes(q)
       );
     });
-  }, [safeReservations, statusFilter, searchQuery]);
+  }, [safeReservations, monthFilter, statusFilter, searchQuery]);
 
   const statusColorClass = (status: BookingStatus) => {
     switch (status) {
@@ -541,6 +574,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+            <select
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              aria-label="연도 및 월별 필터"
+              className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46] cursor-pointer"
+            >
+              <option value="ALL">전체 보기 (연도·월)</option>
+              {monthFilterOptions.map(({ ym, count }) => (
+                <option key={ym} value={ym}>
+                  {ym}
+                  {count > 0 ? ` (${count}건)` : ''}
+                </option>
+              ))}
+            </select>
+
             <div className="relative flex-1 sm:flex-initial">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input

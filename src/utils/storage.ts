@@ -547,6 +547,194 @@ export function exportAnnualPnlToCsv(
   URL.revokeObjectURL(url);
 }
 
+export interface MonthlySettlementCsvTourRow {
+  bookingCode: string;
+  status: string;
+  customerName: string;
+  customerCount: number;
+  productName: string;
+  startDate: string;
+  endDate: string;
+  managerName: string;
+  revenueKrw: number;
+  costKrw: number;
+  netProfitKrw: number;
+  marginPercent: number | null;
+  paymentStatus: string;
+  unpaidReceivableKrw: number;
+  unpaidPayableKrw: number;
+}
+
+export interface MonthlySettlementCsvSummary {
+  totalRevenueKrw: number;
+  totalRevenueUsd: number;
+  totalCostKrw: number;
+  totalCostUsd: number;
+  grossProfitKrw: number;
+  totalFixedCostKrw: number;
+  operatingProfitKrw: number;
+  netMarginPercent: number;
+  unpaidReceivableKrw: number;
+  unpaidPayableKrw: number;
+}
+
+export function exportMonthlySettlementToCsv(
+  yearMonth: string,
+  summary: MonthlySettlementCsvSummary,
+  tours: MonthlySettlementCsvTourRow[],
+  fixedCosts: MonthlyFixedCost[]
+): void {
+  const [yStr, mStr] = yearMonth.split('-');
+  const monthLabel = yStr && mStr ? `${yStr}년 ${Number(mStr)}월` : yearMonth;
+  const tourGrossMargin =
+    summary.totalRevenueKrw > 0
+      ? `${((summary.grossProfitKrw / summary.totalRevenueKrw) * 100).toFixed(1)}%`
+      : '-';
+
+  const totalPax = tours.reduce((acc, t) => acc + (Number(t.customerCount) || 0), 0);
+
+  const lines: Array<Array<string | number | boolean>> = [
+    [`[${monthLabel} 월간 정산 요약]`],
+    ['항목', '금액(KRW)', '비고'],
+    [
+      '총 매출액 (KRW)',
+      Math.round(summary.totalRevenueKrw),
+      `USD 환산: $${summary.totalRevenueUsd.toFixed(2)} / 투어 ${tours.length}건`,
+    ],
+    [
+      '총 투어 매입원가 (KRW)',
+      Math.round(summary.totalCostKrw),
+      `USD 환산: $${summary.totalCostUsd.toFixed(2)}`,
+    ],
+    ['매출총이익 (KRW)', Math.round(summary.grossProfitKrw), '총 매출 - 총 매입원가'],
+    [
+      '월간 고정비 합계 (KRW)',
+      Math.round(summary.totalFixedCostKrw),
+      `판관비 ${fixedCosts.length}건`,
+    ],
+    [
+      '최종 영업이익 (KRW)',
+      Math.round(summary.operatingProfitKrw),
+      `영업이익률 ${summary.netMarginPercent.toFixed(1)}%`,
+    ],
+    ['미수금 합계 (KRW)', Math.round(summary.unpaidReceivableKrw), '고객 미입금 잔액'],
+    ['미지급 원가 합계 (KRW)', Math.round(summary.unpaidPayableKrw), '거래처 미지급 원가'],
+    [],
+    [`[${monthLabel} 투어별 매출·매입·순수익 내역]`],
+    [
+      '예약코드',
+      '진행상태',
+      '고객명',
+      '인원(명)',
+      '상품명',
+      '출발일',
+      '종료일',
+      '담당자',
+      '매출(KRW)',
+      '매입원가(KRW)',
+      '순수익(KRW)',
+      '마진율(%)',
+      '수금상태',
+      '미수금(KRW)',
+      '미지급원가(KRW)',
+    ],
+  ];
+
+  if (tours.length === 0) {
+    lines.push(['해당 월 투어 내역 없음']);
+  } else {
+    tours.forEach((t) => {
+      lines.push([
+        t.bookingCode,
+        t.status,
+        t.customerName,
+        t.customerCount,
+        t.productName,
+        t.startDate,
+        t.endDate,
+        t.managerName,
+        Math.round(t.revenueKrw),
+        Math.round(t.costKrw),
+        Math.round(t.netProfitKrw),
+        t.marginPercent !== null ? `${t.marginPercent.toFixed(1)}%` : '-',
+        t.paymentStatus,
+        Math.round(t.unpaidReceivableKrw),
+        Math.round(t.unpaidPayableKrw),
+      ]);
+    });
+    lines.push([
+      '투어 소계',
+      '',
+      '',
+      totalPax,
+      `총 ${tours.length}건`,
+      '',
+      '',
+      '',
+      Math.round(summary.totalRevenueKrw),
+      Math.round(summary.totalCostKrw),
+      Math.round(summary.grossProfitKrw),
+      tourGrossMargin,
+      '',
+      Math.round(summary.unpaidReceivableKrw),
+      Math.round(summary.unpaidPayableKrw),
+    ]);
+  }
+
+  lines.push([]);
+  lines.push([`[${monthLabel} 월간 고정비(판관비) 내역]`]);
+  lines.push([
+    '구분',
+    '세부 항목명',
+    '금액(KRW)',
+    '결제수단',
+    '세금계산서 여부',
+    '인보이스 번호',
+    'VAT(%)',
+    '비고',
+  ]);
+
+  if (fixedCosts.length === 0) {
+    lines.push(['해당 월 고정비 내역 없음']);
+  } else {
+    fixedCosts.forEach((fc) => {
+      lines.push([
+        fc.category || '',
+        fc.title || fc.category || '',
+        Math.round(Number(fc.amountKrw) || 0),
+        fc.paymentMethod || '법인계좌이체',
+        fc.hasVatInvoice ? '수취' : '미수취',
+        fc.invoiceNo || '',
+        Number(fc.vatRate) || 0,
+        fc.note || '',
+      ]);
+    });
+    lines.push([
+      '고정비 합계',
+      `총 ${fixedCosts.length}건`,
+      Math.round(summary.totalFixedCostKrw),
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+  }
+
+  const csvContent =
+    '\uFEFF' + lines.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `MANGOTOUR_SETTLEMENT_${yearMonth}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function exportBackupJson(reservations: Reservation[]): void {
   const payload = {
     app: 'MANGO TOUR ERP',

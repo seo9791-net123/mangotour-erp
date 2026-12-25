@@ -54,6 +54,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 }) => {
   const isAdmin = role === 'admin';
   const canViewFinancials = role === 'admin' || role === 'accountant';
+  const canEditTaxEvidence = role === 'admin' || role === 'staff' || role === 'accountant';
   const canEditSchedule = role === 'admin' || role === 'staff';
   const canChangeStatus = role === 'admin' || role === 'staff';
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -90,7 +91,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   };
 
   const handleCostUpdate = (costId: string, updates: Partial<CostItem>) => {
-    if (!isAdmin) return;
+    const isInvoiceOnlyUpdate = Object.keys(updates).every(
+      (k) => k === 'hasVatInvoice' || k === 'invoiceNo'
+    );
+    if (!isAdmin && !(canEditTaxEvidence && isInvoiceOnlyUpdate)) return;
     const nextCosts = costItems.map((item) =>
       item.id === costId ? { ...item, ...updates } : item
     );
@@ -522,22 +526,57 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   disabled={!isAdmin}
                                   onClick={() => handleCostUpdate(cost.id, { paid: !cost.paid })}
                                   aria-label="지불 완료 토글"
-                                  className={`inline-flex items-center justify-center w-5 h-5 rounded border shrink-0 ${
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold shrink-0 ${
                                     isAdmin ? 'cursor-pointer' : 'cursor-default opacity-80'
                                   } ${
                                     cost.paid
                                       ? 'bg-[#065F46] border-[#065F46] text-white'
-                                      : 'bg-white border-slate-300 text-transparent hover:border-[#065F46]'
+                                      : 'bg-white border-slate-300 text-slate-600 hover:border-[#065F46]'
                                   }`}
                                 >
                                   <CheckCircle2 className="w-3 h-3" />
+                                  <span>{cost.paid ? '지불 완료' : '미지급'}</span>
                                 </button>
+
+                                <label
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold shrink-0 select-none ${
+                                    cost.hasVatInvoice
+                                      ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                      : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                                  } ${canEditTaxEvidence ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={!canEditTaxEvidence}
+                                    checked={Boolean(cost.hasVatInvoice)}
+                                    onChange={(e) =>
+                                      handleCostUpdate(cost.id, {
+                                        hasVatInvoice: e.target.checked,
+                                      })
+                                    }
+                                    className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
+                                  />
+                                  <span>세금계산서(Hóa đơn) 수취</span>
+                                </label>
+
+                                <input
+                                  type="text"
+                                  disabled={!canEditTaxEvidence}
+                                  value={cost.invoiceNo || ''}
+                                  onChange={(e) =>
+                                    handleCostUpdate(cost.id, { invoiceNo: e.target.value })
+                                  }
+                                  placeholder="인보이스 번호"
+                                  aria-label="인보이스 번호 빠른 입력"
+                                  className="w-28 px-2 py-1 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46] disabled:opacity-75"
+                                />
+
                                 <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded whitespace-nowrap shrink-0">
                                   {normalizedCategory}
                                 </span>
@@ -613,6 +652,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                               vatRate={cost.vatRate}
                               receiptImages={cost.receiptImages}
                               readOnly={!isAdmin}
+                              canEditTaxInvoice={canEditTaxEvidence}
                               onChange={(updates) => handleCostUpdate(cost.id, updates)}
                             />
                           </div>
@@ -639,11 +679,85 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                <span>
-                  금액 및 과금 항목 열람·수정·삭제는 관리자(admin) 전용입니다.
-                </span>
+              <div className="space-y-3">
+                {canEditTaxEvidence && costItems.length > 0 && (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-700">
+                      <span>원가 항목별 세금계산서(Hóa đơn) 수취 체크 ({costItems.length}건)</span>
+                      <span className="text-[11px] font-normal text-slate-500">
+                        체크 시 즉시 Supabase 저장
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {costItems.map((cost) => (
+                        <div
+                          key={cost.id}
+                          className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs bg-white"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-semibold rounded border whitespace-nowrap ${
+                                cost.paid
+                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                  : 'bg-slate-50 border-slate-200 text-slate-500'
+                              }`}
+                            >
+                              {cost.paid ? '지불 완료' : '미지급'}
+                            </span>
+                            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded whitespace-nowrap">
+                              {cost.category || '기타'}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-800 truncate">{cost.title}</p>
+                              <p className="text-[10px] font-mono text-slate-400">
+                                {cost.serviceDate || reservation.startDate}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer select-none ${
+                                cost.hasVatInvoice
+                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                  : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(cost.hasVatInvoice)}
+                                onChange={(e) =>
+                                  handleCostUpdate(cost.id, {
+                                    hasVatInvoice: e.target.checked,
+                                  })
+                                }
+                                className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
+                              />
+                              <span>세금계산서(Hóa đơn) 수취</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={cost.invoiceNo || ''}
+                              onChange={(e) =>
+                                handleCostUpdate(cost.id, { invoiceNo: e.target.value })
+                              }
+                              placeholder="인보이스 번호"
+                              aria-label="세금계산서 인보이스 번호"
+                              className="w-32 px-2.5 py-1 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46]"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                  <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>
+                    금액 및 과금 항목 열람·수정·삭제는 관리자(admin) 전용입니다.
+                  </span>
+                </div>
               </div>
             )}
           </div>

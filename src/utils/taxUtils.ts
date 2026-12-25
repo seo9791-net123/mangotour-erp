@@ -4,11 +4,16 @@ import type {
   MonthlyFixedCost,
   ReceiptImageAttachment,
   Reservation,
+  TaxInvoice,
   TaxPaymentMethod,
+  TaxSettings,
   VatRate,
 } from '../types/erp';
 import { generateUuid } from './pdfParser';
 import {
+  calculateReservationFinance,
+  calculateReservationReceivable,
+  convertCostAmount,
   DEFAULT_KRW_RATE,
   DEFAULT_VND_RATE,
   getCostItemCurrency,
@@ -600,3 +605,756 @@ export async function generateReceiptsPdf(
   doc.save(`MANGOTOUR_RECEIPTS_${yearMonth}.pdf`);
   return pages.length;
 }
+
+export interface PeriodTaxEstimate {
+  grossProfitKrw: number;
+  vatTaxBaseKrw: number;
+  estimatedVatKrw: number;
+  preTaxProfitKrw: number;
+  estimatedIncomeTaxKrw: number;
+  afterTaxProfitKrw: number;
+  afterTaxMarginPercent: number;
+}
+
+export function computePeriodTaxEstimate(
+  revenueKrw: number,
+  costKrw: number,
+  fixedCostKrw: number,
+  taxSettings: Pick<TaxSettings, 'vatBasis' | 'vatRate' | 'incomeTaxRate'>
+): PeriodTaxEstimate {
+  const safeRev = Number(revenueKrw) || 0;
+  const safeCost = Number(costKrw) || 0;
+  const safeFixed = Number(fixedCostKrw) || 0;
+  const vatRate = Math.max(0, Number(taxSettings.vatRate) || 0);
+  const incomeTaxRate = Math.max(0, Number(taxSettings.incomeTaxRate) || 0);
+
+  const grossProfitKrw = safeRev - safeCost;
+  const vatTaxBaseKrw =
+    taxSettings.vatBasis === 'revenue'
+      ? Math.max(0, safeRev)
+      : Math.max(0, grossProfitKrw);
+  const estimatedVatKrw = Math.round(vatTaxBaseKrw * (vatRate / 100));
+  const preTaxProfitKrw = grossProfitKrw - safeFixed - estimatedVatKrw;
+  const estimatedIncomeTaxKrw =
+    preTaxProfitKrw > 0 ? Math.round(preTaxProfitKrw * (incomeTaxRate / 100)) : 0;
+  const afterTaxProfitKrw = preTaxProfitKrw - estimatedIncomeTaxKrw;
+  const afterTaxMarginPercent = safeRev > 0 ? (afterTaxProfitKrw / safeRev) * 100 : 0;
+
+  return {
+    grossProfitKrw,
+    vatTaxBaseKrw,
+    estimatedVatKrw,
+    preTaxProfitKrw,
+    estimatedIncomeTaxKrw,
+    afterTaxProfitKrw,
+    afterTaxMarginPercent,
+  };
+}
+
+export interface AccountantTaxFilingMonthlyBucket {
+  month: number;
+  revenueKrw: number;
+  totalCostKrw: number;
+  grossProfitKrw: number;
+  vatTaxBaseKrw: number;
+  estimatedVatKrw: number;
+  fixedCostKrw: number;
+  preTaxProfitKrw: number;
+  estimatedIncomeTaxKrw: number;
+  afterTaxProfitKrw: number;
+}
+
+export type TaxFilingCsvLanguage = 'ko' | 'vi';
+
+export interface ExportAccountantTaxFilingParams {
+  scope: 'monthly' | 'annual';
+  periodKey: string; // 'YYYY-MM' or 'YYYY'
+  language?: TaxFilingCsvLanguage;
+  taxSettings: TaxSettings;
+  summary: {
+    revenueKrw: number;
+    totalCostKrw: number;
+    grossProfitKrw: number;
+    vatTaxBaseKrw: number;
+    estimatedVatKrw: number;
+    fixedCostKrw: number;
+    preTaxProfitKrw: number;
+    estimatedIncomeTaxKrw: number;
+    afterTaxProfitKrw: number;
+    afterTaxMarginPercent: number;
+  };
+  reservations: Reservation[];
+  fixedCosts: MonthlyFixedCost[];
+  taxInvoices?: TaxInvoice[];
+  monthlyBuckets?: AccountantTaxFilingMonthlyBucket[];
+}
+
+function translateCostCategoryVi(rawCategory: string): string {
+  const cat = String(rawCategory || '').trim();
+  switch (cat) {
+    case '숙박':
+      return 'Lưu trú / Khách sạn';
+    case '골프장':
+      return 'Sân Golf';
+    case '차량':
+      return 'Vận chuyển / Thuê xe';
+    case '가이드':
+      return 'Hướng dẫn viên';
+    case '식사':
+      return 'Ăn uống';
+    case '마사지/옵션':
+    case '마사지':
+      return 'Massage / Dịch vụ thêm';
+    case '여행/자유여행':
+      return 'Tour / Du lịch tự túc';
+    default:
+      return 'Chi phí khác';
+  }
+}
+
+function translateFixedCostCategoryVi(rawCategory: string): string {
+  const cat = String(rawCategory || '').trim();
+  switch (cat) {
+    case '직원 급여':
+    case '급여':
+      return 'Lương nhân viên';
+    case '사무실 임대료':
+      return 'Thuê văn phòng';
+    case '마케팅/광고비':
+    case '광고비':
+      return 'Chi phí Marketing / Quảng cáo';
+    case '통신/운영비':
+      return 'Chi phí vận hành / Viễn thông';
+    default:
+      return 'Chi phí quản lý khác';
+  }
+}
+
+function translateBookingStatusVi(status: string): string {
+  switch (status) {
+    case '견적대기':
+      return 'Chờ báo giá';
+    case '예약확정':
+      return 'Đã xác nhận';
+    case '행사완료':
+      return 'Hoàn thành';
+    case '예약취소':
+      return 'Đã hủy';
+    default:
+      return status;
+  }
+}
+
+function translatePaymentMethodVi(method?: string): string {
+  switch (method) {
+    case '법인계좌이체':
+      return 'Chuyển khoản công ty';
+    case '법인카드':
+      return 'Thẻ công ty';
+    case '현금':
+      return 'Tiền mặt';
+    default:
+      return 'Khác';
+  }
+}
+
+export function exportAccountantTaxFilingCsv(params: ExportAccountantTaxFilingParams): void {
+  const {
+    scope,
+    periodKey,
+    language = 'ko',
+    taxSettings,
+    summary,
+    reservations,
+    fixedCosts,
+    taxInvoices = [],
+    monthlyBuckets,
+  } = params;
+
+  const isVi = language === 'vi';
+
+  const periodLabel = isVi
+    ? scope === 'monthly'
+      ? `Tháng ${Number(periodKey.slice(5, 7))}/${periodKey.slice(0, 4)}`
+      : `Năm ${periodKey}`
+    : scope === 'monthly'
+      ? `${periodKey.slice(0, 4)}년 ${Number(periodKey.slice(5, 7))}월`
+      : `${periodKey}년 연간`;
+
+  const vatBasisLabel = isVi
+    ? taxSettings.vatBasis === 'revenue'
+      ? 'Tính theo tổng doanh thu'
+      : 'Tính theo biên lợi nhuận (Doanh thu - Giá vốn)'
+    : taxSettings.vatBasis === 'revenue'
+      ? '총 매출액 기준'
+      : '여행사 마진(매출 - 투어원가) 기준';
+
+  const lines: Array<Array<string | number>> = isVi
+    ? [
+        [`Báo cáo Doanh thu & Chi phí - MANGO TOUR (${periodLabel})`],
+        ['Hạng mục', 'Chỉ tiêu báo cáo', 'Giá trị / Số tiền (KRW)', 'Ghi chú'],
+        [
+          'Thiết lập thuế',
+          'Kỳ báo cáo',
+          periodLabel,
+          scope === 'monthly' ? 'Báo cáo tháng' : 'Quyết toán năm',
+        ],
+        [
+          'Thiết lập thuế',
+          'Phương pháp tính Thuế GTGT / VAT',
+          vatBasisLabel,
+          'tax_settings (id=1)',
+        ],
+        ['Thiết lập thuế', 'Thuế suất Thuế GTGT / VAT', `${taxSettings.vatRate}%`, ''],
+        [
+          'Thiết lập thuế',
+          'Thuế suất Thuế TNDN dự kiến',
+          `${taxSettings.incomeTaxRate}%`,
+          'Áp dụng khi có lợi nhuận dương',
+        ],
+        [],
+        [
+          'Tổng hợp kết quả',
+          'Doanh thu (Tổng doanh thu)',
+          Math.round(summary.revenueKrw),
+          `${reservations.length} tour`,
+        ],
+        ['Tổng hợp kết quả', 'Giá vốn (Tổng giá vốn tour)', Math.round(summary.totalCostKrw), ''],
+        [
+          'Tổng hợp kết quả',
+          'Lợi nhuận gộp (Doanh thu - Giá vốn)',
+          Math.round(summary.grossProfitKrw),
+          '',
+        ],
+        [
+          'Tổng hợp kết quả',
+          'Giá tính thuế GTGT / VAT',
+          Math.round(summary.vatTaxBaseKrw),
+          vatBasisLabel,
+        ],
+        [
+          'Tổng hợp kết quả',
+          `Thuế GTGT / VAT (${taxSettings.vatRate}%)`,
+          Math.round(summary.estimatedVatKrw),
+          '',
+        ],
+        [
+          'Tổng hợp kết quả',
+          'Chi phí cố định (Chi phí quản lý)',
+          Math.round(summary.fixedCostKrw),
+          `${fixedCosts.length} khoản`,
+        ],
+        [
+          'Tổng hợp kết quả',
+          'Lợi nhuận trước thuế',
+          Math.round(summary.preTaxProfitKrw),
+          'Lợi nhuận gộp - Chi phí cố định - Thuế GTGT / VAT',
+        ],
+        [
+          'Tổng hợp kết quả',
+          `Thuế TNDN (${taxSettings.incomeTaxRate}%)`,
+          Math.round(summary.estimatedIncomeTaxKrw),
+          summary.preTaxProfitKrw > 0 ? 'Có lợi nhuận chịu thuế' : 'Không phát sinh thuế (Lỗ/Hòa vốn)',
+        ],
+        [
+          'Tổng hợp kết quả',
+          'Lợi nhuận sau thuế',
+          Math.round(summary.afterTaxProfitKrw),
+          `Tỷ suất lợi nhuận sau thuế ${summary.afterTaxMarginPercent.toFixed(1)}%`,
+        ],
+      ]
+    : [
+        [`[MANGO TOUR 세무사 제출용 신고 내역서 - ${periodLabel}]`],
+        ['구분', '설정 및 요약 항목', '값 / 금액(KRW)', '비고'],
+        ['세무 기준', '귀속 기간', periodLabel, scope === 'monthly' ? '월간 신고용' : '연간 결산용'],
+        ['세무 기준', '부가가치세(VAT) 과세 기준', vatBasisLabel, 'tax_settings(id=1) 연동'],
+        ['세무 기준', '적용 부가가치세율 (VAT)', `${taxSettings.vatRate}%`, ''],
+        ['세무 기준', '예상 법인세 / 종합소득세율', `${taxSettings.incomeTaxRate}%`, '세전 영업이익 흑자 시 부과'],
+        [],
+        ['[세무 정산 요약]', '총 매출액 (KRW)', Math.round(summary.revenueKrw), `투어 ${reservations.length}건`],
+        ['[세무 정산 요약]', '총 투어 매입원가 (KRW)', Math.round(summary.totalCostKrw), ''],
+        ['[세무 정산 요약]', '매출총이익 / 여행사 마진 (KRW)', Math.round(summary.grossProfitKrw), '총 매출 - 매입원가'],
+        ['[세무 정산 요약]', 'VAT 과세표준 금액 (KRW)', Math.round(summary.vatTaxBaseKrw), vatBasisLabel],
+        ['[세무 정산 요약]', `예상 부가세 (VAT ${taxSettings.vatRate}%)`, Math.round(summary.estimatedVatKrw), '과세표준 × VAT 세율'],
+        ['[세무 정산 요약]', '고정비(판관비) 합계 (KRW)', Math.round(summary.fixedCostKrw), `등록 ${fixedCosts.length}건`],
+        ['[세무 정산 요약]', '세전 영업이익 (KRW)', Math.round(summary.preTaxProfitKrw), '매출총이익 - 고정비 - 예상 VAT'],
+        [
+          '[세무 정산 요약]',
+          `예상 소득세 / 법인세 (${taxSettings.incomeTaxRate}%)`,
+          Math.round(summary.estimatedIncomeTaxKrw),
+          summary.preTaxProfitKrw > 0 ? '흑자 과세 적용' : '적자/손익분기 면제',
+        ],
+        [
+          '[세무 정산 요약]',
+          '최종 세후 당기순이익 (KRW)',
+          Math.round(summary.afterTaxProfitKrw),
+          `세후 순이익률 ${summary.afterTaxMarginPercent.toFixed(1)}%`,
+        ],
+      ];
+
+  if (scope === 'annual' && Array.isArray(monthlyBuckets) && monthlyBuckets.length > 0) {
+    lines.push([]);
+    lines.push([
+      isVi
+        ? `Tổng hợp Doanh thu & Chi phí theo tháng (${periodLabel})`
+        : `[${periodLabel} 월별 세무 정산 요약]`,
+    ]);
+    lines.push(
+      isVi
+        ? [
+            'Tháng',
+            'Doanh thu',
+            'Giá vốn',
+            'Lợi nhuận gộp',
+            'Giá tính thuế VAT',
+            `Thuế GTGT / VAT (${taxSettings.vatRate}%)`,
+            'Chi phí cố định',
+            'Lợi nhuận trước thuế',
+            `Thuế TNDN (${taxSettings.incomeTaxRate}%)`,
+            'Lợi nhuận sau thuế',
+          ]
+        : [
+            '월',
+            '매출(KRW)',
+            '매입원가(KRW)',
+            '마진(매출총이익)',
+            'VAT 과세표준(KRW)',
+            `예상 VAT (${taxSettings.vatRate}%)`,
+            '고정비(KRW)',
+            '세전 영업이익(KRW)',
+            `예상 소득세/법인세 (${taxSettings.incomeTaxRate}%)`,
+            '세후 순이익(KRW)',
+          ]
+    );
+    monthlyBuckets.forEach((b) => {
+      lines.push([
+        isVi ? `Tháng ${b.month}` : `${b.month}월`,
+        Math.round(b.revenueKrw),
+        Math.round(b.totalCostKrw),
+        Math.round(b.grossProfitKrw),
+        Math.round(b.vatTaxBaseKrw),
+        Math.round(b.estimatedVatKrw),
+        Math.round(b.fixedCostKrw),
+        Math.round(b.preTaxProfitKrw),
+        Math.round(b.estimatedIncomeTaxKrw),
+        Math.round(b.afterTaxProfitKrw),
+      ]);
+    });
+    lines.push([
+      isVi ? 'Tổng cả năm' : '연간 합계',
+      Math.round(summary.revenueKrw),
+      Math.round(summary.totalCostKrw),
+      Math.round(summary.grossProfitKrw),
+      Math.round(summary.vatTaxBaseKrw),
+      Math.round(summary.estimatedVatKrw),
+      Math.round(summary.fixedCostKrw),
+      Math.round(summary.preTaxProfitKrw),
+      Math.round(summary.estimatedIncomeTaxKrw),
+      Math.round(summary.afterTaxProfitKrw),
+    ]);
+  }
+
+  lines.push([]);
+  lines.push([
+    isVi
+      ? `Chi tiết Doanh thu, Giá vốn & Thuế GTGT / VAT theo từng Tour (${periodLabel})`
+      : `[${periodLabel} 건별 매출 · 매입원가 · 과세표준 · 예상 VAT 명세]`,
+  ]);
+  lines.push(
+    isVi
+      ? [
+          'Mã tour',
+          'Trạng thái',
+          'Ngày khởi hành',
+          'Ngày kết thúc',
+          'Khách hàng',
+          'Số khách',
+          'Tên tour / Sản phẩm',
+          'Doanh thu',
+          'Giá vốn',
+          'Lợi nhuận gộp',
+          'Giá tính thuế VAT',
+          `Thuế GTGT / VAT (${taxSettings.vatRate}%)`,
+          'Số hóa đơn VAT',
+          'Tình trạng thanh toán',
+        ]
+      : [
+          '예약코드',
+          '진행상태',
+          '출발일',
+          '종료일',
+          '고객명',
+          '인원(명)',
+          '상품명',
+          '매출(KRW)',
+          '매입원가(KRW)',
+          '마진(매출-원가)',
+          'VAT 과세표준(KRW)',
+          `예상 VAT (${taxSettings.vatRate}%)`,
+          '매출 인보이스번호',
+          '수금상태',
+        ]
+  );
+
+  if (reservations.length === 0) {
+    lines.push([isVi ? 'Không có dữ liệu tour trong kỳ' : '해당 기간 건별 투어 내역 없음']);
+  } else {
+    let sumRev = 0;
+    let sumCost = 0;
+    let sumMargin = 0;
+    let sumVatBase = 0;
+    let sumEstVat = 0;
+
+    reservations.forEach((res) => {
+      const krwRate = Number(res.exchangeRate) > 0 ? Number(res.exchangeRate) : DEFAULT_KRW_RATE;
+      const effectiveStatus = resolveEffectiveBookingStatus(res);
+      const cancelled = isBookingCancelled(res);
+
+      let revKrw = 0;
+      let costKrw = 0;
+      let paymentStatus = isVi ? 'Đã hủy' : '예약취소';
+
+      if (cancelled) {
+        revKrw = Math.max(0, Number(res.cancelFeeRevenueKrw) || 0);
+        costKrw = Math.max(0, Number(res.cancelPenaltyCostKrw) || 0);
+      } else {
+        revKrw =
+          Number(res.totalPriceKrw) || Math.round((Number(res.totalPriceUsd) || 0) * krwRate);
+        const fin = calculateReservationFinance(res);
+        costKrw = fin.totalCostKrw;
+        const rec = calculateReservationReceivable(res);
+        if (rec.unpaidKrw <= 0) {
+          paymentStatus = isVi ? 'Đã thanh toán đủ' : '완납';
+        } else if (!res.depositPaid && !res.balancePaid) {
+          paymentStatus = isVi ? 'Chưa thanh toán' : '전액 미수금';
+        } else {
+          paymentStatus = isVi ? 'Thanh toán một phần' : '부분/잔금 미수금';
+        }
+      }
+
+      const marginKrw = revKrw - costKrw;
+      const vatBaseKrw =
+        taxSettings.vatBasis === 'revenue' ? Math.max(0, revKrw) : Math.max(0, marginKrw);
+      const estVatKrw = Math.round(vatBaseKrw * ((Number(taxSettings.vatRate) || 0) / 100));
+
+      sumRev += revKrw;
+      sumCost += costKrw;
+      sumMargin += marginKrw;
+      sumVatBase += vatBaseKrw;
+      sumEstVat += estVatKrw;
+
+      lines.push([
+        res.bookingCode || '',
+        isVi ? translateBookingStatusVi(effectiveStatus) : effectiveStatus,
+        res.startDate || '',
+        res.endDate || '',
+        res.customerName || '',
+        Number(res.customerCount) || 0,
+        res.productName || '',
+        Math.round(revKrw),
+        Math.round(costKrw),
+        Math.round(marginKrw),
+        Math.round(vatBaseKrw),
+        Math.round(estVatKrw),
+        (res.salesInvoiceNo || '').trim() || '-',
+        paymentStatus,
+      ]);
+    });
+
+    lines.push([
+      isVi ? 'Tổng cộng theo tour' : '건별 합계',
+      '',
+      '',
+      '',
+      '',
+      reservations.reduce((acc, r) => acc + (Number(r.customerCount) || 0), 0),
+      isVi ? `${reservations.length} tour` : `총 ${reservations.length}건`,
+      Math.round(sumRev),
+      Math.round(sumCost),
+      Math.round(sumMargin),
+      Math.round(sumVatBase),
+      Math.round(sumEstVat),
+      '',
+      '',
+    ]);
+  }
+
+  // Tour cost items detailed breakdown (category mapped for Vietnamese accountants)
+  lines.push([]);
+  lines.push([
+    isVi
+      ? `Chi tiết Giá vốn theo hạng mục chi phí (${periodLabel})`
+      : `[${periodLabel} 투어 원가 항목별 지출 명세]`,
+  ]);
+  lines.push(
+    isVi
+      ? [
+          'Mã tour',
+          'Ngày khởi hành',
+          'Ngày phát sinh',
+          'Khách hàng',
+          'Hạng mục chi phí',
+          'Nội dung chi tiết',
+          'Nguyên tệ',
+          'Số tiền nguyên tệ',
+          'Giá vốn (KRW)',
+          'Phương thức thanh toán',
+          'Hóa đơn GTGT',
+          'Số hóa đơn',
+          'Ghi chú',
+        ]
+      : [
+          '예약코드',
+          '출발일',
+          '진행일',
+          '고객명',
+          '원가 카테고리',
+          '세부 지출 항목',
+          '통화',
+          '원래 금액',
+          '원화 환산(KRW)',
+          '결제수단',
+          '세금계산서 여부',
+          '인보이스 번호',
+          '비고',
+        ]
+  );
+
+  let costDetailCount = 0;
+  let costDetailTotalKrw = 0;
+  reservations.forEach((res) => {
+    if (isBookingCancelled(res)) return;
+    const krwRate = Number(res.exchangeRate) > 0 ? Number(res.exchangeRate) : DEFAULT_KRW_RATE;
+    const vndRate =
+      Number(res.vndExchangeRate) > 0 ? Number(res.vndExchangeRate) : DEFAULT_VND_RATE;
+    const costs = Array.isArray(res.costItems) ? res.costItems : [];
+
+    costs.forEach((cost) => {
+      if (!cost) return;
+      const currency = getCostItemCurrency(cost);
+      const orig = getCostItemOriginalAmount(cost);
+      const conv = convertCostAmount(orig, currency, krwRate, vndRate);
+      costDetailCount += 1;
+      costDetailTotalKrw += conv.costKrw;
+
+      lines.push([
+        res.bookingCode || '',
+        res.startDate || '',
+        cost.serviceDate || res.startDate || '',
+        res.customerName || '',
+        isVi ? translateCostCategoryVi(cost.category) : cost.category || '기타',
+        cost.title || '',
+        currency,
+        orig,
+        Math.round(conv.costKrw),
+        isVi ? translatePaymentMethodVi(cost.paymentMethod) : cost.paymentMethod || '기타',
+        isVi
+          ? cost.hasVatInvoice
+            ? 'Đã nhận HĐ'
+            : 'Chưa có HĐ'
+          : cost.hasVatInvoice
+            ? '수취완료'
+            : '미수취',
+        (cost.invoiceNo || '').trim() || '-',
+        cost.note || '',
+      ]);
+    });
+  });
+
+  if (costDetailCount === 0) {
+    lines.push([
+      isVi ? 'Không có hạng mục giá vốn chi tiết trong kỳ' : '해당 기간 투어 원가 세부 항목 없음',
+    ]);
+  } else {
+    lines.push([
+      isVi ? 'Tổng giá vốn chi tiết' : '원가 세부 합계',
+      '',
+      '',
+      '',
+      '',
+      isVi ? `${costDetailCount} khoản` : `총 ${costDetailCount}건`,
+      '',
+      '',
+      Math.round(costDetailTotalKrw),
+      '',
+      '',
+      '',
+      '',
+    ]);
+  }
+
+  lines.push([]);
+  lines.push([
+    isVi
+      ? `Chi tiết Chi phí cố định (${periodLabel})`
+      : `[${periodLabel} 고정비(판관비) 내역]`,
+  ]);
+  lines.push(
+    isVi
+      ? [
+          'Kỳ tháng',
+          'Loại chi phí cố định',
+          'Nội dung chi phí',
+          'Chi phí cố định (KRW)',
+          'Phương thức thanh toán',
+          'Hóa đơn GTGT',
+          'Số hóa đơn',
+          'Thuế suất VAT (%)',
+          'Ghi chú',
+        ]
+      : [
+          '귀속월',
+          '항목 구분',
+          '세부 항목명',
+          '금액(KRW)',
+          '결제수단',
+          '세금계산서 여부',
+          '인보이스 번호',
+          'VAT(%)',
+          '비고',
+        ]
+  );
+
+  if (fixedCosts.length === 0) {
+    lines.push([isVi ? 'Không có chi phí cố định trong kỳ' : '해당 기간 고정비 내역 없음']);
+  } else {
+    fixedCosts.forEach((fc) => {
+      lines.push([
+        fc.yearMonth || '',
+        isVi ? translateFixedCostCategoryVi(fc.category) : fc.category || '',
+        fc.title || fc.category || '',
+        Math.round(Number(fc.amountKrw) || 0),
+        isVi
+          ? translatePaymentMethodVi(fc.paymentMethod || '법인계좌이체')
+          : fc.paymentMethod || '법인계좌이체',
+        isVi
+          ? fc.hasVatInvoice
+            ? 'Đã nhận HĐ'
+            : 'Chưa có HĐ'
+          : fc.hasVatInvoice
+            ? '수취완료'
+            : '미수취',
+        fc.invoiceNo || '-',
+        Number(fc.vatRate) || 0,
+        fc.note || '',
+      ]);
+    });
+    lines.push([
+      isVi ? 'Tổng Chi phí cố định' : '고정비 합계',
+      '',
+      isVi ? `${fixedCosts.length} khoản` : `총 ${fixedCosts.length}건`,
+      Math.round(
+        fixedCosts.reduce((acc, item) => acc + (Number(item?.amountKrw) || 0), 0)
+      ),
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+  }
+
+  // Issued Sales Tax Invoices Register (tax_invoices)
+  const safeTaxInvoices = Array.isArray(taxInvoices) ? taxInvoices : [];
+  lines.push([]);
+  lines.push([
+    isVi
+      ? `Bảng kê Hóa đơn đầu ra (${periodLabel})`
+      : `[${periodLabel} 세금계산서 발행 대장]`,
+  ]);
+  lines.push(
+    isVi
+      ? [
+          'Ngày lập HĐ',
+          'Số hóa đơn',
+          'Đơn vị mua hàng',
+          'Mã số thuế',
+          'Tên hàng hóa, dịch vụ',
+          'Nguyên tệ',
+          'Tiền chưa thuế',
+          'Thuế GTGT',
+          'Tổng tiền thanh toán',
+          'Ghi chú',
+        ]
+      : [
+          '발행일',
+          '세금계산서 번호',
+          '공급받는자(법인명)',
+          '사업자번호(MST)',
+          '품목명',
+          '통화',
+          '공급가액',
+          '부가세(VAT)',
+          '합계금액',
+          '비고',
+        ]
+  );
+
+  if (safeTaxInvoices.length === 0) {
+    lines.push([
+      isVi ? 'Không có hóa đơn đầu ra trong kỳ' : '해당 기간 세금계산서 발행 내역 없음',
+    ]);
+  } else {
+    const totalsByCurrency: Record<CostCurrency, { supply: number; vat: number; total: number }> = {
+      VND: { supply: 0, vat: 0, total: 0 },
+      KRW: { supply: 0, vat: 0, total: 0 },
+      USD: { supply: 0, vat: 0, total: 0 },
+    };
+
+    safeTaxInvoices.forEach((inv) => {
+      const cur: CostCurrency = inv.currency || 'VND';
+      const supply = Number(inv.supplyAmount) || 0;
+      const vat = Number(inv.vatAmount) || 0;
+      const total = Number(inv.totalAmount) || 0;
+      totalsByCurrency[cur].supply += supply;
+      totalsByCurrency[cur].vat += vat;
+      totalsByCurrency[cur].total += total;
+
+      lines.push([
+        inv.issueDate || '',
+        inv.invoiceNumber || '-',
+        inv.clientCompany || '',
+        inv.taxCode || '-',
+        inv.itemDescription || '',
+        cur,
+        supply,
+        vat,
+        total,
+        inv.memo || '',
+      ]);
+    });
+
+    (['VND', 'KRW', 'USD'] as const).forEach((cur) => {
+      const bucket = totalsByCurrency[cur];
+      if (bucket.supply === 0 && bucket.vat === 0 && bucket.total === 0) return;
+      lines.push([
+        isVi ? `Tổng cộng (${cur})` : `통화별 합계 (${cur})`,
+        '',
+        '',
+        '',
+        isVi ? `${safeTaxInvoices.length} hóa đơn` : `총 ${safeTaxInvoices.length}건 중`,
+        cur,
+        bucket.supply,
+        bucket.vat,
+        bucket.total,
+        '',
+      ]);
+    });
+  }
+
+  const csvContent =
+    '\uFEFF' + lines.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = isVi
+    ? `MangoTour_KeToan_VN_${periodKey}.csv`
+    : `MangoTour_Tax_KR_${periodKey}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+

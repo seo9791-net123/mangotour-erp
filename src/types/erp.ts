@@ -232,3 +232,77 @@ export interface MasterPrice {
   note?: string;
 }
 
+export type VatCalculationBasis = 'margin' | 'revenue';
+
+export interface TaxSettings {
+  id: number;
+  vatBasis: VatCalculationBasis;
+  vatRate: number;
+  incomeTaxRate: number;
+  updatedAt?: string;
+}
+
+export interface TaxInvoice {
+  id: string;
+  createdAt?: string;
+  bookingId?: string;
+  issueDate: string; // YYYY-MM-DD
+  invoiceNumber: string;
+  clientCompany: string;
+  taxCode: string;
+  itemDescription: string;
+  currency: CostCurrency;
+  supplyAmount: number;
+  vatAmount: number;
+  totalAmount: number;
+  memo?: string;
+}
+
+export interface DailyVisitorTrendPoint {
+  date: string;
+  label: string;
+  weekday: string;
+  count: number;
+  isToday: boolean;
+}
+
+export interface VisitorStatsSummary {
+  todayVisitors: number;
+  totalVisitors: number;
+  statDate: string;
+  updatedAt?: string;
+  recent7DaysTrend: DailyVisitorTrendPoint[];
+}
+
+export interface VisitorJourneyStep {
+  id: string;
+  timestamp: string;
+  timeLabel: string;
+  actionType: string;
+  label: string;
+  icon: string;
+  path?: string;
+  targetName?: string;
+  isHighIntent: boolean;
+}
+
+export interface VisitorJourneySession {
+  sessionKey: string;
+  visitorCode: string;
+  startedAt: string;
+  lastActiveAt: string;
+  sourceLabel: string;
+  referrerRaw?: string;
+  steps: VisitorJourneyStep[];
+  stepCount: number;
+  hasQuoteOrTelegram: boolean;
+  reachedQuote: boolean;
+  reachedTelegram: boolean;
+}
+
+export interface TopViewedItem {
+  name: string;
+  count: number;
+}
+
+

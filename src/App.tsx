@@ -13,7 +13,9 @@ import {
   LogOut,
   Menu,
   Sheet,
+  Sparkles,
   Tags,
+  TrendingUp,
   Users,
   Wallet,
   X,
@@ -21,6 +23,7 @@ import {
 import { BackupModal } from './components/BackupModal';
 import { BookingDetailModal } from './components/BookingDetailModal';
 import { BookingsView } from './components/BookingsView';
+import { CrmView } from './components/CrmView';
 import { DailyExpenseView } from './components/DailyExpenseView';
 import { ExcelSheetView } from './components/ExcelSheetView';
 import { FinanceView } from './components/FinanceView';
@@ -31,6 +34,7 @@ import { PartnersView } from './components/PartnersView';
 import { ProfitLossView } from './components/ProfitLossView';
 import { ScheduleView } from './components/ScheduleView';
 import { StaffManageView } from './components/StaffManageView';
+import { VisitorAnalyticsView } from './components/VisitorAnalyticsView';
 import { isSupabaseConfigured, supabaseConfigError } from './lib/supabase';
 import {
   createAppUser,
@@ -61,6 +65,20 @@ import {
   fetchMonthlyFixedExpenses,
   updateMonthlyFixedExpense,
 } from './services/monthlyFixedExpensesService';
+import {
+  createTaxInvoice,
+  deleteTaxInvoice,
+  fetchTaxInvoices,
+  loadLocalTaxInvoices,
+  saveLocalTaxInvoices,
+  updateTaxInvoice,
+} from './services/taxInvoicesService';
+import {
+  fetchTaxSettings,
+  loadLocalTaxSettings,
+  saveLocalTaxSettings,
+  upsertTaxSettings,
+} from './services/taxSettingsService';
 import type {
   AuthUser,
   ExcelSheetRow,
@@ -69,6 +87,8 @@ import type {
   Reservation,
   ScheduleItem,
   StaffAccount,
+  TaxInvoice,
+  TaxSettings,
   UserRole,
 } from './types/erp';
 import {
@@ -86,6 +106,7 @@ import { useBodyScrollLock } from './utils/useBodyScrollLock';
 
 type MenuTab =
   | 'dashboard'
+  | 'visitor-analytics'
   | 'schedule'
   | 'bookings'
   | 'daily-expenses'
@@ -93,12 +114,13 @@ type MenuTab =
   | 'pnl'
   | 'master-prices'
   | 'partners'
+  | 'crm'
   | 'excel'
   | 'staff';
 
 const ROLE_ALLOWED_TABS: Record<UserRole, MenuTab[]> = {
-  admin: ['dashboard', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'partners', 'excel', 'staff'],
-  staff: ['dashboard', 'bookings', 'master-prices', 'partners', 'daily-expenses'],
+  admin: ['dashboard', 'visitor-analytics', 'schedule', 'bookings', 'daily-expenses', 'finance', 'pnl', 'master-prices', 'partners', 'crm', 'excel', 'staff'],
+  staff: ['dashboard', 'visitor-analytics', 'bookings', 'daily-expenses', 'pnl', 'master-prices', 'partners', 'crm'],
   guide: ['daily-expenses'],
   accountant: ['pnl', 'daily-expenses'],
 };
@@ -122,6 +144,10 @@ export default function App() {
   const [excelRows, setExcelRows] = useState<ExcelSheetRow[]>(() => loadExcelSheetRows());
   const [fixedCosts, setFixedCosts] = useState<MonthlyFixedCost[]>(() => loadMonthlyFixedCosts());
   const [fixedCostsWarning, setFixedCostsWarning] = useState<string>('');
+  const [taxSettings, setTaxSettings] = useState<TaxSettings>(() => loadLocalTaxSettings());
+  const [taxSettingsWarning, setTaxSettingsWarning] = useState<string>('');
+  const [taxInvoices, setTaxInvoices] = useState<TaxInvoice[]>(() => loadLocalTaxInvoices());
+  const [taxInvoicesWarning, setTaxInvoicesWarning] = useState<string>('');
   const [activeTab, setActiveTab] = useState<MenuTab>(() => {
     const initialUser = loadAuthUser();
     return initialUser ? ROLE_DEFAULT_TAB[initialUser.role] : 'dashboard';
@@ -140,6 +166,7 @@ export default function App() {
 
   const pendingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingFixedTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingTaxSettingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useBodyScrollLock(mobileMenuOpen);
 
@@ -168,7 +195,7 @@ export default function App() {
       setLoadingBookings(true);
       setSupabaseError('');
       try {
-        const [list, priceRes, fixedRes, usersRes] = await Promise.all([
+        const [list, priceRes, fixedRes, usersRes, taxRes, invoicesRes] = await Promise.all([
           fetchBookings(),
           fetchMasterPrices().catch(() => ({ items: loadLocalMasterPrices(), warning: undefined })),
           fetchMonthlyFixedExpenses().catch(() => ({
@@ -176,6 +203,14 @@ export default function App() {
             warning: undefined,
           })),
           fetchAppUsers().catch(() => ({ items: loadStaffAccounts(), warning: undefined })),
+          fetchTaxSettings().catch(() => ({
+            settings: loadLocalTaxSettings(),
+            warning: undefined,
+          })),
+          fetchTaxInvoices().catch(() => ({
+            items: loadLocalTaxInvoices(),
+            warning: undefined,
+          })),
         ]);
         if (!cancelled) {
           setReservations(Array.isArray(list) ? list : []);
@@ -187,6 +222,10 @@ export default function App() {
             setStaffAccounts(usersRes.items);
           }
           setStaffAccountsWarning(usersRes.warning || '');
+          setTaxSettings(taxRes.settings);
+          setTaxSettingsWarning(taxRes.warning || '');
+          setTaxInvoices(Array.isArray(invoicesRes.items) ? invoicesRes.items : []);
+          setTaxInvoicesWarning(invoicesRes.warning || '');
         }
       } catch (err: unknown) {
         if (!cancelled) {
@@ -233,6 +272,10 @@ export default function App() {
       pendingTimersRef.current.clear();
       pendingFixedTimersRef.current.forEach((timer) => clearTimeout(timer));
       pendingFixedTimersRef.current.clear();
+      if (pendingTaxSettingsTimerRef.current) {
+        clearTimeout(pendingTaxSettingsTimerRef.current);
+        pendingTaxSettingsTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -247,6 +290,10 @@ export default function App() {
   useEffect(() => {
     saveMonthlyFixedCosts(Array.isArray(fixedCosts) ? fixedCosts : []);
   }, [fixedCosts]);
+
+  useEffect(() => {
+    saveLocalTaxInvoices(Array.isArray(taxInvoices) ? taxInvoices : []);
+  }, [taxInvoices]);
 
   useEffect(() => {
     if (!user) return;
@@ -547,6 +594,100 @@ export default function App() {
     }
   };
 
+  const handleUpdateTaxSettings = useCallback(
+    (next: TaxSettings) => {
+      const normalized: TaxSettings = {
+        ...next,
+        id: 1,
+        updatedAt: new Date().toISOString(),
+      };
+      setTaxSettings(normalized);
+      saveLocalTaxSettings(normalized);
+
+      if (!isSupabaseConfigured) return;
+
+      if (pendingTaxSettingsTimerRef.current) {
+        clearTimeout(pendingTaxSettingsTimerRef.current);
+      }
+
+      pendingTaxSettingsTimerRef.current = setTimeout(async () => {
+        pendingTaxSettingsTimerRef.current = null;
+        try {
+          const saved = await upsertTaxSettings(normalized);
+          setTaxSettings(saved);
+          setTaxSettingsWarning('');
+          showToast('세율 설정이 Supabase(tax_settings)에 자동 저장되었습니다.');
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '세율 설정 저장 실패';
+          setTaxSettingsWarning(msg);
+        }
+      }, 450);
+    },
+    [showToast]
+  );
+
+  const handleAddTaxInvoice = async (item: TaxInvoice) => {
+    setTaxInvoices((prev) => [item, ...(Array.isArray(prev) ? prev : [])]);
+
+    if (!isSupabaseConfigured || taxInvoicesWarning) {
+      showToast(`세금계산서(${item.invoiceNumber || item.clientCompany})가 등록되었습니다.`);
+      return;
+    }
+
+    try {
+      const saved = await createTaxInvoice(item);
+      setTaxInvoices((prev) =>
+        (Array.isArray(prev) ? prev : []).map((inv) => (inv.id === item.id ? saved : inv))
+      );
+      showToast(`세금계산서(${saved.invoiceNumber || saved.clientCompany})가 Supabase에 저장되었습니다.`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '세금계산서 저장 실패';
+      setTaxInvoicesWarning(msg);
+      showToast('로컬 대장에 저장되었습니다. (Supabase tax_invoices 테이블을 확인해 주세요)');
+    }
+  };
+
+  const handleUpdateTaxInvoice = async (item: TaxInvoice) => {
+    setTaxInvoices((prev) =>
+      (Array.isArray(prev) ? prev : []).map((inv) => (inv.id === item.id ? item : inv))
+    );
+
+    if (!isSupabaseConfigured || taxInvoicesWarning) {
+      showToast(`세금계산서(${item.invoiceNumber || item.clientCompany})가 수정되었습니다.`);
+      return;
+    }
+
+    try {
+      const saved = await updateTaxInvoice(item);
+      setTaxInvoices((prev) =>
+        (Array.isArray(prev) ? prev : []).map((inv) => (inv.id === item.id ? saved : inv))
+      );
+      showToast(`세금계산서(${saved.invoiceNumber || saved.clientCompany})가 수정되었습니다.`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '세금계산서 수정 실패';
+      setTaxInvoicesWarning(msg);
+      showToast('로컬 대장이 수정되었습니다.');
+    }
+  };
+
+  const handleDeleteTaxInvoice = async (id: string) => {
+    setTaxInvoices((prev) => (Array.isArray(prev) ? prev.filter((inv) => inv.id !== id) : []));
+
+    if (!isSupabaseConfigured || taxInvoicesWarning) {
+      showToast('세금계산서 내역이 삭제되었습니다.');
+      return;
+    }
+
+    try {
+      await deleteTaxInvoice(id);
+      showToast('Supabase에서 세금계산서 내역이 삭제되었습니다.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '세금계산서 삭제 실패';
+      setTaxInvoicesWarning(msg);
+      showToast('로컬 대장에서 삭제되었습니다.');
+    }
+  };
+
   const handleAddStaff = async (staff: StaffAccount) => {
     if (user?.role !== 'admin') return;
     setStaffAccounts((prev) => [staff, ...(Array.isArray(prev) ? prev : [])]);
@@ -637,13 +778,19 @@ export default function App() {
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'dashboard', label: '알림 대시보드', icon: Bell },
+    { id: 'visitor-analytics', label: '방문자·이동경로 분석', icon: TrendingUp },
     { id: 'schedule', label: '월간 통합 스케줄', icon: CalendarDays },
     { id: 'bookings', label: '견적/예약 관리', icon: FileUp },
     { id: 'daily-expenses', label: '일자별 지출관리', icon: CalendarCheck },
     { id: 'finance', label: '자금 및 정산 관리', icon: Wallet },
-    { id: 'pnl', label: '재무/손익 관리', icon: BarChart3 },
+    {
+      id: 'pnl',
+      label: user.role === 'staff' ? '세금계산서(Hóa đơn) 발행' : '재무/손익 관리',
+      icon: BarChart3,
+    },
     { id: 'master-prices', label: '단가표 관리', icon: Tags },
     { id: 'partners', label: '협력사 관리', icon: Building2 },
+    { id: 'crm', label: '고객 성향·추천(CRM)', icon: Sparkles },
     { id: 'excel', label: '엑셀 시트', icon: Sheet },
     { id: 'staff', label: '직원 권한 관리', icon: Users },
   ];
@@ -657,14 +804,16 @@ export default function App() {
 
   const pageTitleMap: Record<MenuTab, string> = {
     dashboard: '알림 대시보드',
+    'visitor-analytics': '📊 홈페이지 방문자 & 고객 이동경로',
     schedule: '월간 통합 스케줄',
     bookings: '견적/예약 관리',
     'daily-expenses':
-      user.role === 'accountant' ? '일자별 지출관리 (조회 전용)' : '일자별 지출관리',
+      user.role === 'accountant' ? '일자별 지출관리 (증빙 체크 가능)' : '일자별 지출관리',
     finance: '자금 및 정산 관리',
-    pnl: '재무/손익 관리',
+    pnl: user.role === 'staff' ? '세금계산서(Hóa đơn) 발행 대장' : '재무/손익 관리',
     'master-prices': '단가표 관리 (표준 원가)',
     partners: '협력사 관리 (Partners)',
+    crm: '고객 성향 분석 & 맞춤 추천(CRM)',
     excel: '엑셀 시트 (관리자 전용)',
     staff: '직원 권한 관리',
   };
@@ -874,6 +1023,10 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'visitor-analytics' && allowedTabs.includes('visitor-analytics') && (
+                <VisitorAnalyticsView />
+              )}
+
               {activeTab === 'schedule' && allowedTabs.includes('schedule') && (
                 <ScheduleView
                   reservations={reservations}
@@ -898,6 +1051,7 @@ export default function App() {
                 <DailyExpenseView
                   reservations={reservations}
                   readOnly={user.role === 'accountant'}
+                  canEditTaxEvidence={user.role !== 'guide'}
                   canOpenTourDetail={user.role !== 'guide'}
                   onUpdateReservation={handleUpdateReservation}
                   onOpenReservationDetail={(id) => setDetailReservationId(id)}
@@ -917,9 +1071,18 @@ export default function App() {
                   reservations={reservations}
                   fixedCosts={fixedCosts}
                   fixedCostsWarning={fixedCostsWarning}
+                  taxSettings={taxSettings}
+                  taxSettingsWarning={taxSettingsWarning}
+                  taxInvoices={taxInvoices}
+                  taxInvoicesWarning={taxInvoicesWarning}
+                  userRole={user.role}
+                  onUpdateTaxSettings={handleUpdateTaxSettings}
                   onAddFixedCost={handleAddFixedCost}
                   onUpdateFixedCost={handleUpdateFixedCost}
                   onDeleteFixedCost={handleDeleteFixedCost}
+                  onAddTaxInvoice={handleAddTaxInvoice}
+                  onUpdateTaxInvoice={handleUpdateTaxInvoice}
+                  onDeleteTaxInvoice={handleDeleteTaxInvoice}
                   onOpenReservationDetail={(id) => setDetailReservationId(id)}
                 />
               )}
@@ -936,6 +1099,14 @@ export default function App() {
 
               {activeTab === 'partners' && allowedTabs.includes('partners') && (
                 <PartnersView onNotify={showToast} />
+              )}
+
+              {activeTab === 'crm' && allowedTabs.includes('crm') && (
+                <CrmView
+                  reservations={reservations}
+                  onOpenReservationDetail={(id) => setDetailReservationId(id)}
+                  onNotify={showToast}
+                />
               )}
 
               {activeTab === 'excel' && allowedTabs.includes('excel') && (

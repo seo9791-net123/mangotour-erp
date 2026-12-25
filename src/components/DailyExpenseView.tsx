@@ -23,6 +23,7 @@ import { TaxEvidenceFields } from './TaxEvidenceFields';
 interface DailyExpenseViewProps {
   reservations: Reservation[];
   readOnly?: boolean;
+  canEditTaxEvidence?: boolean;
   canOpenTourDetail?: boolean;
   onUpdateReservation: (id: string, updates: Partial<Reservation>) => void;
   onOpenReservationDetail: (id: string) => void;
@@ -117,10 +118,12 @@ const CATEGORY_BADGE_CLASS: Record<CostCategory, string> = {
 export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
   reservations,
   readOnly = false,
+  canEditTaxEvidence,
   canOpenTourDetail = true,
   onUpdateReservation,
   onOpenReservationDetail,
 }) => {
+  const canEditInvoice = canEditTaxEvidence !== undefined ? canEditTaxEvidence : !readOnly;
   const todayIso = useMemo(() => getLocalTodayIso(), []);
   const thisWeekBounds = useMemo(() => getWeekBoundsIso(todayIso), [todayIso]);
 
@@ -130,6 +133,7 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
   const [rangeStart, setRangeStart] = useState<string>(thisWeekBounds.start);
   const [rangeEnd, setRangeEnd] = useState<string>(thisWeekBounds.end);
   const [onlyUnpaid, setOnlyUnpaid] = useState<boolean>(false);
+  const [onlyMissingVatInvoice, setOnlyMissingVatInvoice] = useState<boolean>(false);
   const [categoryFilter, setCategoryFilter] = useState<'전체' | CostCategory>('전체');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -198,6 +202,31 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
     });
   }, [safeReservations, todayIso]);
 
+  const currentYear = Number(todayIso.slice(0, 4)) || new Date().getFullYear();
+
+  const yearOptions = useMemo(() => {
+    const set = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
+    const addYearFromDate = (value?: string) => {
+      const y = Number((value || '').slice(0, 4));
+      if (Number.isInteger(y) && y >= 2020 && y <= 2099) set.add(y);
+    };
+    allExpenseItems.forEach((item) => addYearFromDate(item.serviceDate));
+    safeReservations.forEach((r) => {
+      addYearFromDate(r?.startDate);
+      addYearFromDate(r?.endDate);
+    });
+    addYearFromDate(selectedMonth);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [allExpenseItems, safeReservations, selectedMonth, currentYear]);
+
+  const [selectedExpenseYear, selectedExpenseMonthNum] = useMemo(() => {
+    const match = /^(\d{4})-(\d{2})$/.exec(selectedMonth);
+    if (match) {
+      return [Number(match[1]), Number(match[2])];
+    }
+    return [currentYear, Number(todayIso.slice(5, 7)) || 1];
+  }, [selectedMonth, currentYear, todayIso]);
+
   // 2-A. 선택된 기간/카테고리/검색 기준 전체 지출 대상 (요약 카드의 [총 지출 예정액] & [미지급 잔액] 산출용)
   const periodFilteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -237,11 +266,19 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
     searchQuery,
   ]);
 
-  // 2-B. '미지급 항목만 보기' 토글 적용 리스트
+  // 2-B. '미지급 항목만 보기' & '세금계산서 미수취 항목만 보기' 토글 적용 리스트
   const visibleItems = useMemo(() => {
-    if (!onlyUnpaid) return periodFilteredItems;
-    return periodFilteredItems.filter((item) => !item.cost.paid);
-  }, [periodFilteredItems, onlyUnpaid]);
+    return periodFilteredItems.filter((item) => {
+      if (onlyUnpaid && item.cost.paid) return false;
+      if (onlyMissingVatInvoice && item.cost.hasVatInvoice) return false;
+      return true;
+    });
+  }, [periodFilteredItems, onlyUnpaid, onlyMissingVatInvoice]);
+
+  const missingVatInvoiceCount = useMemo(
+    () => periodFilteredItems.filter((item) => !item.cost.hasVatInvoice).length,
+    [periodFilteredItems]
+  );
 
   // 2-C. 상단 요약 카드 집계 ([총 지출 예정액] vs [미지급 잔액] — 통화별 + 원화 환산)
   const summaryStats = useMemo(() => {
@@ -332,7 +369,10 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
     costId: string,
     updates: Partial<CostItem>
   ) => {
-    if (readOnly) return;
+    const isInvoiceOnlyUpdate = Object.keys(updates).every(
+      (k) => k === 'hasVatInvoice' || k === 'invoiceNo'
+    );
+    if (readOnly && !(canEditInvoice && isInvoiceOnlyUpdate)) return;
     const currentCosts = Array.isArray(reservation.costItems) ? reservation.costItems : [];
     const nextCosts = currentCosts.map((c) =>
       c.id === costId ? { ...c, ...updates } : c
@@ -525,13 +565,40 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
             )}
 
             {dateMode === 'month' && (
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                aria-label="특정 월 선택"
-                className="px-3 py-1.5 text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46]"
-              />
+              <div className="inline-flex items-center gap-1.5">
+                <select
+                  value={selectedExpenseYear}
+                  onChange={(e) =>
+                    setSelectedMonth(
+                      `${e.target.value}-${String(selectedExpenseMonthNum).padStart(2, '0')}`
+                    )
+                  }
+                  aria-label="지출 조회 연도 선택"
+                  className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46] cursor-pointer"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}년
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={selectedExpenseMonthNum}
+                  onChange={(e) =>
+                    setSelectedMonth(
+                      `${selectedExpenseYear}-${String(Number(e.target.value)).padStart(2, '0')}`
+                    )
+                  }
+                  aria-label="지출 조회 월 선택"
+                  className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46] cursor-pointer"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                    <option key={m} value={m}>
+                      {m}월
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
 
             {dateMode === 'range' && (
@@ -592,6 +659,42 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                 }`}
               >
                 미지급 항목만 보기
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={onlyMissingVatInvoice}
+              onClick={() => setOnlyMissingVatInvoice((prev) => !prev)}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onlyMissingVatInvoice
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100/70'
+              }`}
+            >
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  onlyMissingVatInvoice ? 'bg-[#D97706]' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform shadow-xs ${
+                    onlyMissingVatInvoice ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </span>
+              <span className="text-xs font-semibold">
+                세금계산서 미수취 항목만 보기
+              </span>
+              <span
+                className={`px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-md ${
+                  onlyMissingVatInvoice
+                    ? 'bg-amber-200/80 text-amber-950'
+                    : 'bg-white border border-slate-200 text-slate-500'
+                }`}
+              >
+                {missingVatInvoiceCount}
               </span>
             </button>
           </div>
@@ -700,10 +803,10 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                 {/* Desktop Table Columns Header */}
                 <div className="hidden md:grid md:grid-cols-12 gap-3 px-5 py-2 bg-slate-50/50 border-b border-slate-100 text-[11px] font-semibold text-slate-400">
                   <div className="col-span-2">진행 날짜(요일)</div>
-                  <div className="col-span-3">고객명 / 상품명</div>
-                  <div className="col-span-4">카테고리 · 항목명</div>
+                  <div className="col-span-2">고객명 / 상품명</div>
+                  <div className="col-span-3">카테고리 · 항목명</div>
                   <div className="col-span-2 text-right">금액(통화)</div>
-                  <div className="col-span-1 text-right">지불 상태</div>
+                  <div className="col-span-3 text-right">지불 · 세금계산서(Hóa đơn) 수취</div>
                 </div>
 
                 {/* Items for that date */}
@@ -749,36 +852,59 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                               )}
                             </div>
 
-                            {/* Mobile quick status badge */}
-                            {readOnly ? (
-                              <span
-                                className={`md:hidden inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
-                                  cost.paid
-                                    ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
-                                    : 'bg-slate-50 border-slate-200 text-slate-600'
-                                }`}
-                              >
-                                {cost.paid ? '지불 완료' : '미지급'}
-                              </span>
-                            ) : (
-                              <label className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer select-none whitespace-nowrap shrink-0 bg-white border-slate-200">
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(cost.paid)}
-                                  onChange={(e) =>
-                                    handleTogglePaid(reservation, cost.id, e.target.checked)
-                                  }
-                                  className="w-4 h-4 accent-[#065F46] rounded cursor-pointer"
-                                />
-                                <span className={cost.paid ? 'text-[#065F46]' : 'text-slate-600'}>
+                            {/* Mobile quick status & Hóa đơn receipt controls */}
+                            <div className="md:hidden flex flex-wrap items-center justify-end gap-1.5">
+                              {readOnly ? (
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
+                                    cost.paid
+                                      ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                                  }`}
+                                >
                                   {cost.paid ? '지불 완료' : '미지급'}
                                 </span>
+                              ) : (
+                                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer select-none whitespace-nowrap shrink-0 bg-white border-slate-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(cost.paid)}
+                                    onChange={(e) =>
+                                      handleTogglePaid(reservation, cost.id, e.target.checked)
+                                    }
+                                    className="w-4 h-4 accent-[#065F46] rounded cursor-pointer"
+                                  />
+                                  <span className={cost.paid ? 'text-[#065F46]' : 'text-slate-600'}>
+                                    {cost.paid ? '지불 완료' : '미지급'}
+                                  </span>
+                                </label>
+                              )}
+
+                              <label
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold select-none whitespace-nowrap shrink-0 ${
+                                  cost.hasVatInvoice
+                                    ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                    : 'bg-amber-50/70 border-amber-200 text-amber-900'
+                                } ${canEditInvoice ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!canEditInvoice}
+                                  checked={Boolean(cost.hasVatInvoice)}
+                                  onChange={(e) =>
+                                    handleUpdateCostEvidence(reservation, cost.id, {
+                                      hasVatInvoice: e.target.checked,
+                                    })
+                                  }
+                                  className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
+                                />
+                                <span>세금계산서(Hóa đơn) 수취</span>
                               </label>
-                            )}
+                            </div>
                           </div>
 
                           {/* 2. 고객명(또는 상품명) */}
-                          <div className="md:col-span-3 min-w-0">
+                          <div className="md:col-span-2 min-w-0">
                             {canOpenTourDetail ? (
                               <button
                                 type="button"
@@ -801,7 +927,7 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                           </div>
 
                           {/* 3. 카테고리 · 항목명 */}
-                          <div className="md:col-span-4 min-w-0">
+                          <div className="md:col-span-3 min-w-0">
                             <div className="flex items-start gap-2">
                               <span
                                 className={`px-2 py-0.5 text-[11px] font-semibold border rounded-md whitespace-nowrap shrink-0 mt-0.5 ${CATEGORY_BADGE_CLASS[category]}`}
@@ -844,8 +970,8 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                             </div>
                           </div>
 
-                          {/* 5. 지불 상태 체크박스 (Desktop) */}
-                          <div className="hidden md:flex md:col-span-1 justify-end">
+                          {/* 5. 지불 상태 + 세금계산서(Hóa đơn) 수취 체크박스 & 인보이스 번호 (Desktop) */}
+                          <div className="hidden md:flex md:col-span-3 flex-wrap items-center justify-end gap-1.5">
                             {readOnly ? (
                               <span
                                 className={`inline-flex items-center px-2.5 py-1 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 ${
@@ -872,9 +998,44 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                                   }
                                   className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
                                 />
-                                <span>{cost.paid ? '완료' : '지불'}</span>
+                                <span>{cost.paid ? '지불 완료' : '지불'}</span>
                               </label>
                             )}
+
+                            <label
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 select-none ${
+                                cost.hasVatInvoice
+                                  ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                                  : 'bg-amber-50/70 border-amber-200 text-amber-900 hover:border-amber-300'
+                              } ${canEditInvoice ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!canEditInvoice}
+                                checked={Boolean(cost.hasVatInvoice)}
+                                onChange={(e) =>
+                                  handleUpdateCostEvidence(reservation, cost.id, {
+                                    hasVatInvoice: e.target.checked,
+                                  })
+                                }
+                                className="w-3.5 h-3.5 accent-[#065F46] rounded cursor-pointer"
+                              />
+                              <span>Hóa đơn 수취</span>
+                            </label>
+
+                            <input
+                              type="text"
+                              disabled={!canEditInvoice}
+                              value={cost.invoiceNo || ''}
+                              onChange={(e) =>
+                                handleUpdateCostEvidence(reservation, cost.id, {
+                                  invoiceNo: e.target.value,
+                                })
+                              }
+                              placeholder="인보이스 번호"
+                              aria-label="세금계산서 인보이스 번호"
+                              className="w-28 px-2 py-1 text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46] disabled:opacity-75"
+                            />
                           </div>
                         </div>
 
@@ -887,6 +1048,7 @@ export const DailyExpenseView: React.FC<DailyExpenseViewProps> = ({
                           vatRate={cost.vatRate}
                           receiptImages={cost.receiptImages}
                           readOnly={readOnly}
+                          canEditTaxInvoice={canEditInvoice}
                           onChange={(updates) =>
                             handleUpdateCostEvidence(reservation, cost.id, updates)
                           }

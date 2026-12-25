@@ -23,6 +23,7 @@ interface TaxEvidenceFieldsProps {
   vatRate?: VatRate;
   receiptImages?: ReceiptImageAttachment[];
   readOnly?: boolean;
+  canEditTaxInvoice?: boolean;
   defaultPaymentMethod?: TaxPaymentMethod;
   onChange: (updates: {
     paymentMethod?: TaxPaymentMethod;
@@ -41,6 +42,7 @@ export const TaxEvidenceFields: React.FC<TaxEvidenceFieldsProps> = ({
   vatRate,
   receiptImages = [],
   readOnly = false,
+  canEditTaxInvoice,
   defaultPaymentMethod = '법인계좌이체',
   onChange,
 }) => {
@@ -56,6 +58,7 @@ export const TaxEvidenceFields: React.FC<TaxEvidenceFieldsProps> = ({
     vatRate === 0 || vatRate === 8 || vatRate === 10 ? vatRate : hasVatInvoice ? 8 : 0;
   const safeImages = Array.isArray(receiptImages) ? receiptImages : [];
   const showCashWarning = isVietnamCashLimitExceeded(vndAmount, effectiveMethod);
+  const invoiceReadOnly = canEditTaxInvoice !== undefined ? !canEditTaxInvoice : readOnly;
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -113,18 +116,22 @@ export const TaxEvidenceFields: React.FC<TaxEvidenceFieldsProps> = ({
             hasVatInvoice
               ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
               : 'bg-slate-50 border-slate-200 text-slate-600'
-          } ${readOnly ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
+          } ${invoiceReadOnly ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
         >
           <input
             type="checkbox"
             checked={Boolean(hasVatInvoice)}
-            disabled={readOnly}
+            disabled={invoiceReadOnly}
             onChange={(e) => {
               const checked = e.target.checked;
-              onChange({
-                hasVatInvoice: checked,
-                vatRate: checked && effectiveVatRate === 0 ? 8 : effectiveVatRate,
-              });
+              onChange(
+                readOnly
+                  ? { hasVatInvoice: checked }
+                  : {
+                      hasVatInvoice: checked,
+                      vatRate: checked && effectiveVatRate === 0 ? 8 : effectiveVatRate,
+                    }
+              );
             }}
             className="w-3.5 h-3.5 accent-[#065F46] rounded"
           />
@@ -153,7 +160,7 @@ export const TaxEvidenceFields: React.FC<TaxEvidenceFieldsProps> = ({
         <input
           type="text"
           value={invoiceNo}
-          disabled={readOnly}
+          disabled={invoiceReadOnly}
           onChange={(e) => onChange({ invoiceNo: e.target.value })}
           placeholder="인보이스 번호/조회코드"
           aria-label="인보이스 번호"

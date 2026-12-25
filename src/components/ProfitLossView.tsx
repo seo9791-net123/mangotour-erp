@@ -1,12 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Calculator,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   FileArchive,
   FileSpreadsheet,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import {
@@ -16,13 +20,21 @@ import {
   type MonthlyFixedCost,
   type ReceiptImageAttachment,
   type Reservation,
+  type TaxInvoice,
   type TaxPaymentMethod,
+  type TaxSettings,
+  type UserRole,
+  type VatCalculationBasis,
   type VatRate,
 } from '../types/erp';
 import {
   MONTHLY_FIXED_EXPENSES_SETUP_SQL,
   normalizeFixedCostCategory,
 } from '../services/monthlyFixedExpensesService';
+import {
+  DEFAULT_TAX_SETTINGS,
+  TAX_SETTINGS_SETUP_SQL,
+} from '../services/taxSettingsService';
 import { generateUuid } from '../utils/pdfParser';
 import {
   calculateReservationFinance,
@@ -31,27 +43,44 @@ import {
   DEFAULT_KRW_RATE,
   DEFAULT_VND_RATE,
   exportAnnualPnlToCsv,
+  exportMonthlySettlementToCsv,
   formatKrw,
   formatUsd,
   getCostItemCurrency,
   getCostItemOriginalAmount,
   isBookingCancelled,
+  resolveEffectiveBookingStatus,
 } from '../utils/storage';
-import { convertToVnd } from '../utils/taxUtils';
+import {
+  computePeriodTaxEstimate,
+  convertToVnd,
+  exportAccountantTaxFilingCsv,
+  type TaxFilingCsvLanguage,
+} from '../utils/taxUtils';
 import { TaxEvidenceFields } from './TaxEvidenceFields';
+import { TaxInvoicesSection } from './TaxInvoicesSection';
 import { TaxPackageModal } from './TaxPackageModal';
 
 interface ProfitLossViewProps {
   reservations: Reservation[];
   fixedCosts: MonthlyFixedCost[];
   fixedCostsWarning?: string;
+  taxSettings?: TaxSettings;
+  taxSettingsWarning?: string;
+  taxInvoices?: TaxInvoice[];
+  taxInvoicesWarning?: string;
+  userRole?: UserRole;
+  onUpdateTaxSettings?: (next: TaxSettings) => void;
   onAddFixedCost: (item: MonthlyFixedCost) => Promise<void> | void;
   onUpdateFixedCost: (item: MonthlyFixedCost) => Promise<void> | void;
   onDeleteFixedCost: (id: string) => Promise<void> | void;
+  onAddTaxInvoice?: (item: TaxInvoice) => Promise<void> | void;
+  onUpdateTaxInvoice?: (item: TaxInvoice) => Promise<void> | void;
+  onDeleteTaxInvoice?: (id: string) => Promise<void> | void;
   onOpenReservationDetail: (id: string) => void;
 }
 
-type PnlSubTab = 'monthly' | 'annual';
+type PnlSubTab = 'monthly' | 'annual' | 'tax-invoices';
 
 const CURRENCY_OPTIONS: Array<{ value: CostCurrency; label: string; symbol: string }> = [
   { value: 'KRW', label: 'KRW', symbol: '₩' },
@@ -76,6 +105,12 @@ interface MonthlyBucket {
   fixedCostKrw: number;
   operatingProfitKrw: number;
   operatingMarginPercent: number;
+  vatTaxBaseKrw: number;
+  estimatedVatKrw: number;
+  preTaxProfitKrw: number;
+  estimatedIncomeTaxKrw: number;
+  afterTaxProfitKrw: number;
+  afterTaxMarginPercent: number;
   tourCount: number;
 }
 
@@ -95,19 +130,58 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
   reservations,
   fixedCosts,
   fixedCostsWarning,
+  taxSettings,
+  taxSettingsWarning,
+  taxInvoices = [],
+  taxInvoicesWarning,
+  userRole = 'admin',
+  onUpdateTaxSettings,
   onAddFixedCost,
   onUpdateFixedCost,
   onDeleteFixedCost,
+  onAddTaxInvoice,
+  onUpdateTaxInvoice,
+  onDeleteTaxInvoice,
   onOpenReservationDetail,
 }) => {
+  const canViewPnlTabs = userRole === 'admin' || userRole === 'accountant';
   const now = new Date();
-  const [subTab, setSubTab] = useState<PnlSubTab>('monthly');
+  const [subTab, setSubTab] = useState<PnlSubTab>(() =>
+    canViewPnlTabs ? 'monthly' : 'tax-invoices'
+  );
   const [selectedYear, setSelectedYear] = useState<number>(() => now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<number>(() => now.getMonth() + 1);
   const [showSqlBox, setShowSqlBox] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [showTaxSqlBox, setShowTaxSqlBox] = useState(false);
+  const [copiedTaxSql, setCopiedTaxSql] = useState(false);
+  const [showTaxPanel, setShowTaxPanel] = useState(true);
   const [hoveredChartMonth, setHoveredChartMonth] = useState<number | null>(null);
   const [taxPackageOpen, setTaxPackageOpen] = useState(false);
+
+  useEffect(() => {
+    if (!canViewPnlTabs && subTab !== 'tax-invoices') {
+      setSubTab('tax-invoices');
+    }
+  }, [canViewPnlTabs, subTab]);
+
+  const effectiveTaxSettings = taxSettings ?? DEFAULT_TAX_SETTINGS;
+  const [vatRateInput, setVatRateInput] = useState<string>(() =>
+    String(effectiveTaxSettings.vatRate)
+  );
+  const [incomeTaxRateInput, setIncomeTaxRateInput] = useState<string>(() =>
+    String(effectiveTaxSettings.incomeTaxRate)
+  );
+
+  useEffect(() => {
+    setVatRateInput(String(effectiveTaxSettings.vatRate));
+  }, [effectiveTaxSettings.vatRate]);
+
+  useEffect(() => {
+    setIncomeTaxRateInput(String(effectiveTaxSettings.incomeTaxRate));
+  }, [effectiveTaxSettings.incomeTaxRate]);
+
+  const canConfigureTax = userRole === 'admin' || userRole === 'accountant';
 
   // New Fixed Expense Input Form State
   const [newCategory, setNewCategory] = useState<FixedCostCategory>('직원 급여');
@@ -123,19 +197,29 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
 
   const safeReservations = Array.isArray(reservations) ? reservations : [];
   const safeFixedCosts = Array.isArray(fixedCosts) ? fixedCosts : [];
+  const safeTaxInvoices = Array.isArray(taxInvoices) ? taxInvoices : [];
 
+  const currentYear = now.getFullYear();
   const yearOptions = useMemo(() => {
-    const set = new Set<number>([now.getFullYear(), now.getFullYear() - 1, now.getFullYear() + 1]);
+    const set = new Set<number>([currentYear - 1, currentYear, currentYear + 1]);
+    const addYearFromDate = (value?: string) => {
+      const y = Number((value || '').slice(0, 4));
+      if (Number.isInteger(y) && y >= 2020 && y <= 2099) set.add(y);
+    };
     safeReservations.forEach((r) => {
-      const y = Number((r?.startDate || '').slice(0, 4));
-      if (y >= 2020 && y <= 2035) set.add(y);
+      addYearFromDate(r?.startDate);
+      addYearFromDate(r?.endDate);
+      const costs = Array.isArray(r?.costItems) ? r.costItems : [];
+      costs.forEach((c) => addYearFromDate(c?.serviceDate));
     });
     safeFixedCosts.forEach((f) => {
-      const y = Number((f?.yearMonth || '').slice(0, 4));
-      if (y >= 2020 && y <= 2035) set.add(y);
+      addYearFromDate(f?.yearMonth);
+    });
+    safeTaxInvoices.forEach((inv) => {
+      addYearFromDate(inv?.issueDate);
     });
     return Array.from(set).sort((a, b) => a - b);
-  }, [safeReservations, safeFixedCosts, now]);
+  }, [safeReservations, safeFixedCosts, safeTaxInvoices, currentYear]);
 
   const selectedYearMonth = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
 
@@ -242,6 +326,22 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
     };
   }, [monthlyTours, monthlyFixedItems]);
 
+  const monthlyTaxEstimate = useMemo(
+    () =>
+      computePeriodTaxEstimate(
+        monthlySummary.totalRevenueKrw,
+        monthlySummary.totalCostKrw,
+        monthlySummary.totalFixedCostKrw,
+        effectiveTaxSettings
+      ),
+    [
+      monthlySummary.totalRevenueKrw,
+      monthlySummary.totalCostKrw,
+      monthlySummary.totalFixedCostKrw,
+      effectiveTaxSettings,
+    ]
+  );
+
   const handleCreateFixedExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const amountKrw = Math.max(0, Number(newAmountKrw) || 0);
@@ -296,6 +396,12 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       fixedCostKrw: 0,
       operatingProfitKrw: 0,
       operatingMarginPercent: 0,
+      vatTaxBaseKrw: 0,
+      estimatedVatKrw: 0,
+      preTaxProfitKrw: 0,
+      estimatedIncomeTaxKrw: 0,
+      afterTaxProfitKrw: 0,
+      afterTaxMarginPercent: 0,
       tourCount: 0,
     }));
 
@@ -378,6 +484,12 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       fixedCostKrw: 0,
       operatingProfitKrw: 0,
       operatingMarginPercent: 0,
+      vatTaxBaseKrw: 0,
+      estimatedVatKrw: 0,
+      preTaxProfitKrw: 0,
+      estimatedIncomeTaxKrw: 0,
+      afterTaxProfitKrw: 0,
+      afterTaxMarginPercent: 0,
       tourCount: 0,
     };
 
@@ -386,6 +498,19 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       b.operatingProfitKrw = b.grossProfitKrw - b.fixedCostKrw;
       b.operatingMarginPercent =
         b.revenueKrw > 0 ? (b.operatingProfitKrw / b.revenueKrw) * 100 : 0;
+
+      const taxEst = computePeriodTaxEstimate(
+        b.revenueKrw,
+        b.totalCostKrw,
+        b.fixedCostKrw,
+        effectiveTaxSettings
+      );
+      b.vatTaxBaseKrw = taxEst.vatTaxBaseKrw;
+      b.estimatedVatKrw = taxEst.estimatedVatKrw;
+      b.preTaxProfitKrw = taxEst.preTaxProfitKrw;
+      b.estimatedIncomeTaxKrw = taxEst.estimatedIncomeTaxKrw;
+      b.afterTaxProfitKrw = taxEst.afterTaxProfitKrw;
+      b.afterTaxMarginPercent = taxEst.afterTaxMarginPercent;
 
       totals.revenueKrw += b.revenueKrw;
       totals.revenueUsd += b.revenueUsd;
@@ -401,14 +526,21 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       totals.grossProfitKrw += b.grossProfitKrw;
       totals.fixedCostKrw += b.fixedCostKrw;
       totals.operatingProfitKrw += b.operatingProfitKrw;
+      totals.vatTaxBaseKrw += b.vatTaxBaseKrw;
+      totals.estimatedVatKrw += b.estimatedVatKrw;
+      totals.preTaxProfitKrw += b.preTaxProfitKrw;
+      totals.estimatedIncomeTaxKrw += b.estimatedIncomeTaxKrw;
+      totals.afterTaxProfitKrw += b.afterTaxProfitKrw;
       totals.tourCount += b.tourCount;
     });
 
     totals.operatingMarginPercent =
       totals.revenueKrw > 0 ? (totals.operatingProfitKrw / totals.revenueKrw) * 100 : 0;
+    totals.afterTaxMarginPercent =
+      totals.revenueKrw > 0 ? (totals.afterTaxProfitKrw / totals.revenueKrw) * 100 : 0;
 
     return { buckets, totals };
-  }, [safeReservations, safeFixedCosts, selectedYear]);
+  }, [safeReservations, safeFixedCosts, selectedYear, effectiveTaxSettings]);
 
   // Combo Chart geometry (Revenue Bars + Operating Profit Line)
   const chartGeometry = useMemo(() => {
@@ -545,8 +677,211 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
         values: buckets.map((b) => `${b.operatingMarginPercent.toFixed(1)}%`),
         annual: `${totals.operatingMarginPercent.toFixed(1)}%`,
       },
+      {
+        label: `예상 부가세 (VAT ${effectiveTaxSettings.vatRate}%)`,
+        values: buckets.map((b) => b.estimatedVatKrw),
+        annual: totals.estimatedVatKrw,
+      },
+      {
+        label: '세전 영업이익 (KRW)',
+        values: buckets.map((b) => b.preTaxProfitKrw),
+        annual: totals.preTaxProfitKrw,
+      },
+      {
+        label: `예상 법인세/소득세 (${effectiveTaxSettings.incomeTaxRate}%)`,
+        values: buckets.map((b) => b.estimatedIncomeTaxKrw),
+        annual: totals.estimatedIncomeTaxKrw,
+      },
+      {
+        label: '세후 당기순이익 (KRW)',
+        values: buckets.map((b) => b.afterTaxProfitKrw),
+        annual: totals.afterTaxProfitKrw,
+      },
+      {
+        label: '세후 순이익률 (%)',
+        values: buckets.map((b) => `${b.afterTaxMarginPercent.toFixed(1)}%`),
+        annual: `${totals.afterTaxMarginPercent.toFixed(1)}%`,
+      },
     ];
     exportAnnualPnlToCsv(selectedYear, rows);
+  };
+
+  const handleExportMonthlyCsv = () => {
+    const tourRows = monthlyTours.map((res) => {
+      const krwRate = Number(res.exchangeRate) > 0 ? Number(res.exchangeRate) : DEFAULT_KRW_RATE;
+      const vndRate =
+        Number(res.vndExchangeRate) > 0 ? Number(res.vndExchangeRate) : DEFAULT_VND_RATE;
+      const effectiveStatus = resolveEffectiveBookingStatus(res);
+
+      if (isBookingCancelled(res)) {
+        const cancelFee = Math.max(0, Number(res.cancelFeeRevenueKrw) || 0);
+        const penaltyCost = Math.max(0, Number(res.cancelPenaltyCostKrw) || 0);
+        const cancelProfit = cancelFee - penaltyCost;
+        const cancelMargin = cancelFee > 0 ? (cancelProfit / cancelFee) * 100 : null;
+        return {
+          bookingCode: res.bookingCode || '',
+          status: effectiveStatus,
+          customerName: res.customerName || '',
+          customerCount: Number(res.customerCount) || 0,
+          productName: res.productName || '',
+          startDate: res.startDate || '',
+          endDate: res.endDate || '',
+          managerName: res.managerName || '',
+          revenueKrw: cancelFee,
+          costKrw: penaltyCost,
+          netProfitKrw: cancelProfit,
+          marginPercent: cancelMargin,
+          paymentStatus: '예약취소',
+          unpaidReceivableKrw: 0,
+          unpaidPayableKrw: 0,
+        };
+      }
+
+      const fin = calculateReservationFinance(res);
+      const rec = calculateReservationReceivable(res);
+      const revKrw =
+        Number(res.totalPriceKrw) || Math.round((Number(res.totalPriceUsd) || 0) * krwRate);
+
+      const costs = Array.isArray(res.costItems) ? res.costItems : [];
+      const unpaidPayableKrw = costs.reduce((acc, cost) => {
+        if (!cost || cost.paid) return acc;
+        const currency = getCostItemCurrency(cost);
+        const orig = getCostItemOriginalAmount(cost);
+        const conv = convertCostAmount(orig, currency, krwRate, vndRate);
+        return acc + conv.costKrw;
+      }, 0);
+
+      let paymentStatus = '완납';
+      if (!res.depositPaid && !res.balancePaid) {
+        paymentStatus = '전액 미수금';
+      } else if (!res.balancePaid || !res.depositPaid) {
+        paymentStatus = '잔금 미입금';
+      }
+
+      return {
+        bookingCode: res.bookingCode || '',
+        status: effectiveStatus,
+        customerName: res.customerName || '',
+        customerCount: Number(res.customerCount) || 0,
+        productName: res.productName || '',
+        startDate: res.startDate || '',
+        endDate: res.endDate || '',
+        managerName: res.managerName || '',
+        revenueKrw: revKrw,
+        costKrw: fin.totalCostKrw,
+        netProfitKrw: fin.netProfitKrw,
+        marginPercent: fin.marginPercent,
+        paymentStatus,
+        unpaidReceivableKrw: rec.unpaidKrw,
+        unpaidPayableKrw,
+      };
+    });
+
+    exportMonthlySettlementToCsv(
+      selectedYearMonth,
+      monthlySummary,
+      tourRows,
+      monthlyFixedItems
+    );
+  };
+
+  const handleExportTaxFilingCsv = (language: TaxFilingCsvLanguage) => {
+    if (subTab === 'monthly') {
+      const monthlyInvoices = safeTaxInvoices
+        .filter((inv) => inv && typeof inv.issueDate === 'string' && inv.issueDate.startsWith(selectedYearMonth))
+        .sort((a, b) => a.issueDate.localeCompare(b.issueDate));
+      exportAccountantTaxFilingCsv({
+        scope: 'monthly',
+        periodKey: selectedYearMonth,
+        language,
+        taxSettings: effectiveTaxSettings,
+        summary: {
+          revenueKrw: monthlySummary.totalRevenueKrw,
+          totalCostKrw: monthlySummary.totalCostKrw,
+          grossProfitKrw: monthlyTaxEstimate.grossProfitKrw,
+          vatTaxBaseKrw: monthlyTaxEstimate.vatTaxBaseKrw,
+          estimatedVatKrw: monthlyTaxEstimate.estimatedVatKrw,
+          fixedCostKrw: monthlySummary.totalFixedCostKrw,
+          preTaxProfitKrw: monthlyTaxEstimate.preTaxProfitKrw,
+          estimatedIncomeTaxKrw: monthlyTaxEstimate.estimatedIncomeTaxKrw,
+          afterTaxProfitKrw: monthlyTaxEstimate.afterTaxProfitKrw,
+          afterTaxMarginPercent: monthlyTaxEstimate.afterTaxMarginPercent,
+        },
+        reservations: monthlyTours,
+        fixedCosts: monthlyFixedItems,
+        taxInvoices: monthlyInvoices,
+      });
+      return;
+    }
+
+    const yearPrefix = `${selectedYear}-`;
+    const annualTours = safeReservations
+      .filter((r) => r && typeof r.startDate === 'string' && r.startDate.startsWith(yearPrefix))
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+    const annualFixed = safeFixedCosts
+      .filter((f) => f && typeof f.yearMonth === 'string' && f.yearMonth.startsWith(yearPrefix))
+      .sort((a, b) => a.yearMonth.localeCompare(b.yearMonth));
+    const annualInvoices = safeTaxInvoices
+      .filter((inv) => inv && typeof inv.issueDate === 'string' && inv.issueDate.startsWith(yearPrefix))
+      .sort((a, b) => a.issueDate.localeCompare(b.issueDate));
+
+    exportAccountantTaxFilingCsv({
+      scope: 'annual',
+      periodKey: String(selectedYear),
+      language,
+      taxSettings: effectiveTaxSettings,
+      summary: {
+        revenueKrw: annualData.totals.revenueKrw,
+        totalCostKrw: annualData.totals.totalCostKrw,
+        grossProfitKrw: annualData.totals.grossProfitKrw,
+        vatTaxBaseKrw: annualData.totals.vatTaxBaseKrw,
+        estimatedVatKrw: annualData.totals.estimatedVatKrw,
+        fixedCostKrw: annualData.totals.fixedCostKrw,
+        preTaxProfitKrw: annualData.totals.preTaxProfitKrw,
+        estimatedIncomeTaxKrw: annualData.totals.estimatedIncomeTaxKrw,
+        afterTaxProfitKrw: annualData.totals.afterTaxProfitKrw,
+        afterTaxMarginPercent: annualData.totals.afterTaxMarginPercent,
+      },
+      reservations: annualTours,
+      fixedCosts: annualFixed,
+      taxInvoices: annualInvoices,
+      monthlyBuckets: annualData.buckets,
+    });
+  };
+
+  const handleVatBasisChange = (nextBasis: VatCalculationBasis) => {
+    if (!canConfigureTax || !onUpdateTaxSettings) return;
+    onUpdateTaxSettings({
+      ...effectiveTaxSettings,
+      id: 1,
+      vatBasis: nextBasis,
+    });
+  };
+
+  const handleVatRateInputChange = (rawValue: string) => {
+    setVatRateInput(rawValue);
+    if (!canConfigureTax || !onUpdateTaxSettings || rawValue.trim() === '') return;
+    const parsed = Number(rawValue);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+      onUpdateTaxSettings({
+        ...effectiveTaxSettings,
+        id: 1,
+        vatRate: Math.round(parsed * 100) / 100,
+      });
+    }
+  };
+
+  const handleIncomeTaxRateInputChange = (rawValue: string) => {
+    setIncomeTaxRateInput(rawValue);
+    if (!canConfigureTax || !onUpdateTaxSettings || rawValue.trim() === '') return;
+    const parsed = Number(rawValue);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+      onUpdateTaxSettings({
+        ...effectiveTaxSettings,
+        id: 1,
+        incomeTaxRate: Math.round(parsed * 100) / 100,
+      });
+    }
   };
 
   const handleCopySql = async () => {
@@ -554,6 +889,16 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       await navigator.clipboard.writeText(MONTHLY_FIXED_EXPENSES_SETUP_SQL);
       setCopiedSql(true);
       setTimeout(() => setCopiedSql(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyTaxSql = async () => {
+    try {
+      await navigator.clipboard.writeText(TAX_SETTINGS_SETUP_SQL);
+      setCopiedTaxSql(true);
+      setTimeout(() => setCopiedTaxSql(false), 2000);
     } catch {
       // ignore
     }
@@ -598,84 +943,314 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
         </div>
       )}
 
+      {/* Optional tax_settings Supabase setup banner */}
+      {taxSettingsWarning && (
+        <div className="mx-3 sm:mx-0 bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertCircle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+              <span>{taxSettingsWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowTaxSqlBox((prev) => !prev)}
+              className="px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 rounded-xl hover:bg-amber-100/50 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {showTaxSqlBox ? 'SQL 닫기' : 'tax_settings SQL 보기'}
+            </button>
+          </div>
+          {showTaxSqlBox && (
+            <div className="relative bg-slate-900 text-slate-100 rounded-xl p-3.5 text-[11px] font-mono overflow-x-auto">
+              <button
+                type="button"
+                onClick={handleCopyTaxSql}
+                className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-sans font-semibold bg-slate-700 hover:bg-slate-600 text-white rounded-lg cursor-pointer"
+              >
+                {copiedTaxSql ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedTaxSql ? '복사됨' : 'SQL 복사'}</span>
+              </button>
+              <pre className="pr-24 whitespace-pre-wrap">{TAX_SETTINGS_SETUP_SQL}</pre>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Top Sub-Tab Switcher & Period Picker */}
       <div className="bg-white border-y sm:border border-slate-200 rounded-none sm:rounded-2xl px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          {canViewPnlTabs && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubTab('monthly')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  subTab === 'monthly'
+                    ? 'bg-white text-[#065F46] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                1. 월간 매입·매출 관리
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('annual')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  subTab === 'annual'
+                    ? 'bg-white text-[#065F46] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                2. 연간 재무제표 (손익계산서)
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => setSubTab('monthly')}
+            onClick={() => setSubTab('tax-invoices')}
             className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-              subTab === 'monthly'
+              subTab === 'tax-invoices'
                 ? 'bg-white text-[#065F46] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            1. 월간 매입·매출 관리
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('annual')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-              subTab === 'annual'
-                ? 'bg-white text-[#065F46] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            2. 연간 재무제표 (손익계산서)
+            3. 세금계산서(Hóa đơn) 발행 대장
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            aria-label="연도 선택"
-            className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46] cursor-pointer"
-          >
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                {y}년
-              </option>
-            ))}
-          </select>
-
-          {subTab === 'monthly' ? (
+        {subTab !== 'tax-invoices' && canViewPnlTabs && (
+          <div className="flex flex-wrap items-center gap-2">
             <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
-              aria-label="월 선택"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              aria-label="연도 선택"
               className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46] cursor-pointer"
             >
-              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-                <option key={m} value={m}>
-                  {m}월
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}년
                 </option>
               ))}
             </select>
-          ) : (
+
+            {subTab === 'monthly' ? (
+              <>
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                  aria-label="월 선택"
+                  className="px-3 py-1.5 text-xs font-mono font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#065F46] cursor-pointer"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                    <option key={m} value={m}>
+                      {m}월
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleExportMonthlyCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#D97706]" />
+                  <span>이달의 정산 내역 엑셀(CSV) 다운로드</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handleExportAnnualCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#D97706]" />
+                <span>연간 손익표 CSV 저장</span>
+              </button>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleExportTaxFilingCsv('ko')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#065F46]" />
+                <span>🇰🇷 한국어 세무 자료 다운로드 (CSV)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleExportTaxFilingCsv('vi')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-sky-700" />
+                <span>🇻🇳 베트남 회계사 제출용 다운로드 (Tiếng Việt CSV)</span>
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={handleExportAnnualCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              onClick={() => setTaxPackageOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#D97706]" />
-              <span>연간 손익표 CSV 저장</span>
+              <FileArchive className="w-3.5 h-3.5 text-[#F59E0B]" />
+              <span>베트남 회계사 전달용 패키지 생성</span>
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setTaxPackageOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#065F46] hover:bg-[#054e3a] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <FileArchive className="w-3.5 h-3.5 text-[#F59E0B]" />
-            <span>베트남 회계사 전달용 패키지 생성</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
+      {/* 1. 세율(%) 및 과세 기준 설정 패널 (tax_settings id=1 자동 저장) */}
+      {subTab !== 'tax-invoices' && canViewPnlTabs && (
+        <section className="bg-white border-y sm:border border-slate-200 rounded-none sm:rounded-2xl overflow-hidden">
+        <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#065F46]" />
+            <h2 className="text-xs sm:text-sm font-bold text-slate-900">
+              세율 설정 (세무 신고 &amp; 예상 세금 자동 계산)
+            </h2>
+            <span className="px-2 py-0.5 text-[10px] font-semibold text-[#065F46] bg-emerald-50 border border-emerald-200 rounded-md whitespace-nowrap">
+              tax_settings 자동 저장
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+              VAT {effectiveTaxSettings.vatRate}% ({effectiveTaxSettings.vatBasis === 'margin' ? '마진 기준' : '총매출 기준'}) · 소득/법인세 {effectiveTaxSettings.incomeTaxRate}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowTaxPanel((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-lg cursor-pointer"
+            >
+              <span>{showTaxPanel ? '접기' : '펼치기'}</span>
+              {showTaxPanel ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {showTaxPanel && (
+          <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* 1) VAT 과세 기준 라디오 선택 */}
+            <div className="lg:col-span-6 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                1) 부가가치세(VAT) 과세 기준 선택
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-colors cursor-pointer ${
+                    effectiveTaxSettings.vatBasis === 'margin'
+                      ? 'bg-emerald-50/70 border-[#065F46] text-slate-900'
+                      : 'bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="vatBasis"
+                    value="margin"
+                    checked={effectiveTaxSettings.vatBasis === 'margin'}
+                    onChange={() => handleVatBasisChange('margin')}
+                    disabled={!canConfigureTax}
+                    className="mt-0.5 accent-[#065F46] cursor-pointer"
+                  />
+                  <div>
+                    <span className="block text-xs font-bold">
+                      여행사 마진(매출 − 투어원가) 기준
+                    </span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      알선수수료/마진에 VAT 부과
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-colors cursor-pointer ${
+                    effectiveTaxSettings.vatBasis === 'revenue'
+                      ? 'bg-emerald-50/70 border-[#065F46] text-slate-900'
+                      : 'bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="vatBasis"
+                    value="revenue"
+                    checked={effectiveTaxSettings.vatBasis === 'revenue'}
+                    onChange={() => handleVatBasisChange('revenue')}
+                    disabled={!canConfigureTax}
+                    className="mt-0.5 accent-[#065F46] cursor-pointer"
+                  />
+                  <div>
+                    <span className="block text-xs font-bold">총 매출액 기준</span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      전체 매출액에 VAT 부과
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* 2) 부가가치세(VAT) 세율(%) */}
+            <div className="lg:col-span-3 space-y-1.5">
+              <label
+                htmlFor="tax-vat-rate-input"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                2) 부가가치세(VAT) 세율 (%)
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="tax-vat-rate-input"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  value={vatRateInput}
+                  onChange={(e) => handleVatRateInputChange(e.target.value)}
+                  disabled={!canConfigureTax}
+                  className="w-full px-3.5 py-2.5 pr-9 text-sm font-mono font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46]"
+                />
+                <span className="absolute right-3 text-xs font-mono font-bold text-slate-400">
+                  %
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">기본값 10% (소수점 입력 가능)</p>
+            </div>
+
+            {/* 3) 법인세 / 종합소득세 예상 세율(%) */}
+            <div className="lg:col-span-3 space-y-1.5">
+              <label
+                htmlFor="tax-income-rate-input"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                3) 법인세 / 종합소득세 예상 세율 (%)
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="tax-income-rate-input"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  value={incomeTaxRateInput}
+                  onChange={(e) => handleIncomeTaxRateInputChange(e.target.value)}
+                  disabled={!canConfigureTax}
+                  className="w-full px-3.5 py-2.5 pr-9 text-sm font-mono font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46]"
+                />
+                <span className="absolute right-3 text-xs font-mono font-bold text-slate-400">
+                  %
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">기본값 20% (흑자 시 자동 계산)</p>
+            </div>
+          </div>
+        )}
+        </section>
+      )}
+
       {/* View 1: Monthly Sales, Cost, Fixed Cost, Operating Profit, Receivables & Payables */}
-      {subTab === 'monthly' && (
+      {canViewPnlTabs && subTab === 'monthly' && (
         <div className="space-y-4 sm:space-y-6">
           {/* 5 KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 px-3 sm:px-0">
@@ -759,6 +1334,139 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* 2. 월간 [예상 세무 정산 요약] 박스 */}
+          <section className="mx-3 sm:mx-0 bg-white border border-slate-200 rounded-xl sm:rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                  <Calculator className="w-4 h-4 text-[#065F46]" />
+                </div>
+                <div>
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-900">
+                    {selectedYear}년 {selectedMonth}월 예상 세무 정산 요약
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    세율 설정 기준 자동 계산 ·{' '}
+                    {effectiveTaxSettings.vatBasis === 'margin'
+                      ? '여행사 마진(매출 − 투어원가) 과세'
+                      : '총 매출액 과세'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportTaxFilingCsv('ko')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#065F46] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>🇰🇷 한국어 세무 자료 다운로드 (CSV)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportTaxFilingCsv('vi')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-sky-700" />
+                  <span>🇻🇳 베트남 회계사 제출용 다운로드 (Tiếng Việt CSV)</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {/* 1) VAT 과세표준 */}
+              <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-600">VAT 과세표준</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-white border border-slate-200 text-slate-600 rounded-md whitespace-nowrap">
+                    {effectiveTaxSettings.vatBasis === 'margin' ? '마진 기준' : '총매출 기준'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-base font-bold text-slate-900 font-mono">
+                  {formatKrw(monthlyTaxEstimate.vatTaxBaseKrw)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-400">
+                  {effectiveTaxSettings.vatBasis === 'margin'
+                    ? '매출 − 투어 매입원가'
+                    : '월 총 매출액 기준'}
+                </p>
+              </div>
+
+              {/* 2) 예상 부가세(VAT) */}
+              <div className="bg-amber-50/50 border border-amber-200/80 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-amber-900">예상 부가세 (VAT)</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-amber-100 border border-amber-200 text-amber-900 rounded-md whitespace-nowrap">
+                    VAT {effectiveTaxSettings.vatRate}%
+                  </span>
+                </div>
+                <p className="mt-1.5 text-base font-bold text-[#D97706] font-mono">
+                  {formatKrw(monthlyTaxEstimate.estimatedVatKrw)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-amber-800/70">과세표준 × {effectiveTaxSettings.vatRate}%</p>
+              </div>
+
+              {/* 3) 세전 영업이익 */}
+              <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-600">세전 영업이익</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-white border border-slate-200 text-slate-500 rounded-md whitespace-nowrap">
+                    VAT 차감 후
+                  </span>
+                </div>
+                <p
+                  className={`mt-1.5 text-base font-bold font-mono ${
+                    monthlyTaxEstimate.preTaxProfitKrw >= 0 ? 'text-slate-900' : 'text-red-600'
+                  }`}
+                >
+                  {formatKrw(monthlyTaxEstimate.preTaxProfitKrw)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-400">총이익 − 고정비 − 예상 VAT</p>
+              </div>
+
+              {/* 4) 예상 소득세/법인세 */}
+              <div className="bg-amber-50/50 border border-amber-200/80 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-amber-900">
+                    예상 소득세/법인세
+                  </span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-amber-100 border border-amber-200 text-amber-900 rounded-md whitespace-nowrap">
+                    세율 {effectiveTaxSettings.incomeTaxRate}%
+                  </span>
+                </div>
+                <p className="mt-1.5 text-base font-bold text-[#D97706] font-mono">
+                  {formatKrw(monthlyTaxEstimate.estimatedIncomeTaxKrw)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-amber-800/70">
+                  {monthlyTaxEstimate.preTaxProfitKrw > 0
+                    ? `흑자 과세 (${effectiveTaxSettings.incomeTaxRate}% 적용)`
+                    : '세전 손실/손익분기 (세액 0원)'}
+                </p>
+              </div>
+
+              {/* 5) 최종 세후 순이익 */}
+              <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 sm:col-span-2 lg:col-span-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-bold text-[#065F46]">최종 세후 순이익</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white border border-emerald-200 text-[#065F46] rounded-md whitespace-nowrap">
+                    순이익률 {monthlyTaxEstimate.afterTaxMarginPercent.toFixed(1)}%
+                  </span>
+                </div>
+                <p
+                  className={`mt-1.5 text-base sm:text-lg font-extrabold font-mono ${
+                    monthlyTaxEstimate.afterTaxProfitKrw >= 0 ? 'text-[#065F46]' : 'text-red-600'
+                  }`}
+                >
+                  {formatKrw(monthlyTaxEstimate.afterTaxProfitKrw)}
+                </p>
+                <p className="mt-0.5 text-[10px] text-[#065F46]/80">
+                  세전 영업이익 − 예상 소득세/법인세
+                </p>
+              </div>
+            </div>
+          </section>
 
           {/* Middle Section: Monthly Tour P&L Table */}
           <section className="bg-white border-y sm:border border-slate-200 rounded-none sm:rounded-2xl overflow-hidden">
@@ -1205,7 +1913,7 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
       )}
 
       {/* View 2: Annual Financial Statement (Combo Chart + 12-Month Matrix Table) */}
-      {subTab === 'annual' && (
+      {canViewPnlTabs && subTab === 'annual' && (
         <div className="space-y-4 sm:space-y-6">
           {/* Combo Chart: Monthly Revenue (Bar) & Operating Profit (Line) */}
           <section className="bg-white border-y sm:border border-slate-200 rounded-none sm:rounded-2xl p-4 sm:p-6">
@@ -1586,11 +2294,114 @@ export const ProfitLossView: React.FC<ProfitLossViewProps> = ({
                         : '-'}
                     </td>
                   </tr>
+
+                  {/* 7) 예상 부가세 (VAT) */}
+                  <tr className="bg-amber-50/40 hover:bg-amber-50/70 text-amber-900 font-semibold border-t-2 border-slate-300">
+                    <td className="py-2.5 px-4 text-left font-sans border-r border-slate-200 sticky left-0 bg-amber-50 z-10 whitespace-nowrap">
+                      7. 예상 부가세 (VAT {effectiveTaxSettings.vatRate}%)
+                    </td>
+                    {annualData.buckets.map((b) => (
+                      <td key={b.month} className="py-2.5 px-3 border-r border-amber-100 whitespace-nowrap">
+                        {b.estimatedVatKrw !== 0 ? b.estimatedVatKrw.toLocaleString() : '-'}
+                      </td>
+                    ))}
+                    <td className="py-2.5 px-4 bg-amber-100/60 font-bold text-amber-950 whitespace-nowrap">
+                      {annualData.totals.estimatedVatKrw.toLocaleString()}
+                    </td>
+                  </tr>
+
+                  {/* 8) 세전 영업이익 */}
+                  <tr className="bg-white hover:bg-slate-50/70 font-semibold text-slate-800">
+                    <td className="py-2.5 px-4 text-left font-sans border-r border-slate-200 sticky left-0 bg-white z-10 whitespace-nowrap">
+                      8. 세전 영업이익 (영업이익 − VAT)
+                    </td>
+                    {annualData.buckets.map((b) => (
+                      <td
+                        key={b.month}
+                        className={`py-2.5 px-3 border-r border-slate-100 whitespace-nowrap ${
+                          b.preTaxProfitKrw < 0 ? 'text-red-600' : ''
+                        }`}
+                      >
+                        {b.preTaxProfitKrw !== 0 ? b.preTaxProfitKrw.toLocaleString() : '-'}
+                      </td>
+                    ))}
+                    <td
+                      className={`py-2.5 px-4 bg-emerald-50/30 font-bold whitespace-nowrap ${
+                        annualData.totals.preTaxProfitKrw < 0 ? 'text-red-600' : 'text-slate-900'
+                      }`}
+                    >
+                      {annualData.totals.preTaxProfitKrw.toLocaleString()}
+                    </td>
+                  </tr>
+
+                  {/* 9) 예상 법인세/소득세 */}
+                  <tr className="bg-amber-50/40 hover:bg-amber-50/70 text-amber-900 font-semibold">
+                    <td className="py-2.5 px-4 text-left font-sans border-r border-slate-200 sticky left-0 bg-amber-50 z-10 whitespace-nowrap">
+                      9. 예상 법인세/소득세 ({effectiveTaxSettings.incomeTaxRate}%)
+                    </td>
+                    {annualData.buckets.map((b) => (
+                      <td key={b.month} className="py-2.5 px-3 border-r border-amber-100 whitespace-nowrap">
+                        {b.estimatedIncomeTaxKrw !== 0
+                          ? b.estimatedIncomeTaxKrw.toLocaleString()
+                          : '-'}
+                      </td>
+                    ))}
+                    <td className="py-2.5 px-4 bg-amber-100/60 font-bold text-amber-950 whitespace-nowrap">
+                      {annualData.totals.estimatedIncomeTaxKrw.toLocaleString()}
+                    </td>
+                  </tr>
+
+                  {/* 10) 세후 당기순이익 */}
+                  <tr className="bg-emerald-50/80 hover:bg-emerald-100/60 font-bold border-t-2 border-[#065F46]/30">
+                    <td className="py-3.5 px-4 text-left font-sans text-[#065F46] border-r border-slate-200 sticky left-0 bg-emerald-100/80 z-10 whitespace-nowrap">
+                      10. 세후 당기순이익
+                    </td>
+                    {annualData.buckets.map((b) => (
+                      <td
+                        key={b.month}
+                        className={`py-3.5 px-3 border-r border-emerald-200/70 whitespace-nowrap ${
+                          b.afterTaxProfitKrw > 0
+                            ? 'text-[#065F46]'
+                            : b.afterTaxProfitKrw < 0
+                              ? 'text-red-600'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {b.afterTaxProfitKrw !== 0 ? b.afterTaxProfitKrw.toLocaleString() : '-'}
+                      </td>
+                    ))}
+                    <td
+                      className={`py-3.5 px-4 bg-emerald-200/60 font-extrabold whitespace-nowrap ${
+                        annualData.totals.afterTaxProfitKrw >= 0
+                          ? 'text-[#065F46]'
+                          : 'text-red-600'
+                      }`}
+                    >
+                      {annualData.totals.afterTaxProfitKrw.toLocaleString()}
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>
           </section>
         </div>
+      )}
+
+      {/* View 3: Issued Sales Tax Invoices Register (tax_invoices) */}
+      {subTab === 'tax-invoices' && (
+        <TaxInvoicesSection
+          reservations={safeReservations}
+          taxInvoices={safeTaxInvoices}
+          taxInvoicesWarning={taxInvoicesWarning}
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          yearOptions={yearOptions}
+          onChangeYear={setSelectedYear}
+          onChangeMonth={setSelectedMonth}
+          onAddTaxInvoice={onAddTaxInvoice}
+          onUpdateTaxInvoice={onUpdateTaxInvoice}
+          onDeleteTaxInvoice={onDeleteTaxInvoice}
+        />
       )}
 
       {taxPackageOpen && (

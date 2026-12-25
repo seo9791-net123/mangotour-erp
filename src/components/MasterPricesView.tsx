@@ -19,7 +19,12 @@ import {
   type MasterPriceRegion,
 } from '../types/erp';
 import { generateUuid } from '../utils/pdfParser';
-import { formatKrw, formatUsd } from '../utils/storage';
+import {
+  DEFAULT_KRW_RATE,
+  DEFAULT_VND_RATE,
+  formatKrw,
+  formatUsd,
+} from '../utils/storage';
 import { MASTER_PRICES_SETUP_SQL } from '../services/masterPricesService';
 
 interface MasterPricesViewProps {
@@ -30,7 +35,45 @@ interface MasterPricesViewProps {
   onDeleteMasterPrice: (id: string) => Promise<void> | void;
 }
 
-const CURRENCY_OPTIONS: CostCurrency[] = ['USD', 'VND', 'KRW'];
+type DisplayCurrencyMode = 'ORIGINAL' | CostCurrency;
+
+const CURRENCY_OPTIONS: Array<{ value: CostCurrency; label: string }> = [
+  { value: 'USD', label: 'USD ($ 달러)' },
+  { value: 'KRW', label: 'KRW (원 원화)' },
+  { value: 'VND', label: 'VND (₫ 동화)' },
+];
+
+const MP_DISPLAY_CURRENCY_KEY = 'mango_tour_erp_mp_display_currency_v1';
+const MP_RATES_KEY = 'mango_tour_erp_mp_rates_v1';
+
+function convertMasterPriceAmount(
+  amount: number,
+  fromCurrency: CostCurrency,
+  toCurrency: CostCurrency,
+  krwPerUsd: number,
+  vndPerUsd: number
+): number {
+  const safeAmount = Number.isFinite(amount) && amount >= 0 ? amount : 0;
+  if (fromCurrency === toCurrency) return safeAmount;
+
+  const safeKrwRate = Number.isFinite(krwPerUsd) && krwPerUsd > 0 ? krwPerUsd : DEFAULT_KRW_RATE;
+  const safeVndRate = Number.isFinite(vndPerUsd) && vndPerUsd > 0 ? vndPerUsd : DEFAULT_VND_RATE;
+
+  let amountUsd = safeAmount;
+  if (fromCurrency === 'KRW') {
+    amountUsd = safeAmount / safeKrwRate;
+  } else if (fromCurrency === 'VND') {
+    amountUsd = safeAmount / safeVndRate;
+  }
+
+  if (toCurrency === 'USD') {
+    return Number(amountUsd.toFixed(2));
+  }
+  if (toCurrency === 'KRW') {
+    return Math.round(amountUsd * safeKrwRate);
+  }
+  return Math.round(amountUsd * safeVndRate);
+}
 
 function formatPriceByCurrency(amount: number, currency: CostCurrency): string {
   const safe = Number(amount) || 0;
@@ -76,6 +119,62 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showSqlBox, setShowSqlBox] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+
+  const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrencyMode>(() => {
+    try {
+      const saved = localStorage.getItem(MP_DISPLAY_CURRENCY_KEY);
+      if (saved === 'USD' || saved === 'KRW' || saved === 'VND' || saved === 'ORIGINAL') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'ORIGINAL';
+  });
+
+  const [exchangeRates, setExchangeRates] = useState<{ krwPerUsd: number; vndPerUsd: number }>(
+    () => {
+      try {
+        const raw = localStorage.getItem(MP_RATES_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { krwPerUsd?: number; vndPerUsd?: number };
+          return {
+            krwPerUsd:
+              Number(parsed?.krwPerUsd) > 0 ? Number(parsed.krwPerUsd) : DEFAULT_KRW_RATE,
+            vndPerUsd:
+              Number(parsed?.vndPerUsd) > 0 ? Number(parsed.vndPerUsd) : DEFAULT_VND_RATE,
+          };
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return { krwPerUsd: DEFAULT_KRW_RATE, vndPerUsd: DEFAULT_VND_RATE };
+    }
+  );
+
+  const handleChangeDisplayCurrency = (mode: DisplayCurrencyMode) => {
+    setDisplayCurrency(mode);
+    try {
+      localStorage.setItem(MP_DISPLAY_CURRENCY_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleUpdateExchangeRate = (field: 'krwPerUsd' | 'vndPerUsd', value: number) => {
+    setExchangeRates((prev) => {
+      const next = {
+        ...prev,
+        [field]: value > 0 ? value : field === 'krwPerUsd' ? DEFAULT_KRW_RATE : DEFAULT_VND_RATE,
+      };
+      try {
+        localStorage.setItem(MP_RATES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Add form state
   const [newRegion, setNewRegion] = useState<string>('호치민');
@@ -310,8 +409,8 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                 className="w-full px-3 py-2 text-xs font-mono font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#065F46]"
               >
                 {CURRENCY_OPTIONS.map((cur) => (
-                  <option key={cur} value={cur}>
-                    {cur}
+                  <option key={cur.value} value={cur.value}>
+                    {cur.label}
                   </option>
                 ))}
               </select>
@@ -371,6 +470,50 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
               <span>표준 단가 등록</span>
             </button>
           </div>
+
+          {(Number(newWeekdayPrice) > 0 || Number(newWeekendPrice) > 0) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-[11px] text-slate-600">
+              <span className="font-semibold text-slate-500">자동 환산 미리보기:</span>
+              {Number(newWeekdayPrice) > 0 && (
+                <span className="font-mono">
+                  주중{' '}
+                  {CURRENCY_OPTIONS.filter((c) => c.value !== newCurrency)
+                    .map((c) =>
+                      formatPriceByCurrency(
+                        convertMasterPriceAmount(
+                          Number(newWeekdayPrice) || 0,
+                          newCurrency,
+                          c.value,
+                          exchangeRates.krwPerUsd,
+                          exchangeRates.vndPerUsd
+                        ),
+                        c.value
+                      )
+                    )
+                    .join(' · ')}
+                </span>
+              )}
+              {Number(newWeekendPrice) > 0 && (
+                <span className="font-mono text-[#D97706]">
+                  주말{' '}
+                  {CURRENCY_OPTIONS.filter((c) => c.value !== newCurrency)
+                    .map((c) =>
+                      formatPriceByCurrency(
+                        convertMasterPriceAmount(
+                          Number(newWeekendPrice) || 0,
+                          newCurrency,
+                          c.value,
+                          exchangeRates.krwPerUsd,
+                          exchangeRates.vndPerUsd
+                        ),
+                        c.value
+                      )
+                    )
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
+          )}
 
           {formError && (
             <p className="text-xs font-medium text-red-600">{formError}</p>
@@ -435,6 +578,65 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
               );
             })}
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 mr-1">표시 통화</span>
+              {(
+                [
+                  { id: 'ORIGINAL', label: '입력 원본' },
+                  { id: 'USD', label: '달러 (USD)' },
+                  { id: 'KRW', label: '원화 (KRW)' },
+                  { id: 'VND', label: '동화 (VND)' },
+                ] as const
+              ).map((opt) => {
+                const active = displayCurrency === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleChangeDisplayCurrency(opt.id)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+              <span className="font-semibold">기준 환율 1 USD =</span>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  value={exchangeRates.krwPerUsd}
+                  onChange={(e) =>
+                    handleUpdateExchangeRate('krwPerUsd', Number(e.target.value) || 0)
+                  }
+                  className="w-20 px-2 py-1 text-xs font-mono font-semibold text-right bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46]"
+                />
+                <span className="font-mono">KRW</span>
+              </label>
+              <span className="text-slate-300">/</span>
+              <label className="inline-flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  value={exchangeRates.vndPerUsd}
+                  onChange={(e) =>
+                    handleUpdateExchangeRate('vndPerUsd', Number(e.target.value) || 0)
+                  }
+                  className="w-24 px-2 py-1 text-xs font-mono font-semibold text-right bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#065F46]"
+                />
+                <span className="font-mono">VND</span>
+              </label>
+            </div>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -445,8 +647,12 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                 <th className="py-3 px-4 whitespace-nowrap">카테고리</th>
                 <th className="py-3 px-4 whitespace-nowrap">매칭 키워드 · 거래처</th>
                 <th className="py-3 px-4 whitespace-nowrap">통화</th>
-                <th className="py-3 px-4 whitespace-nowrap text-right">주중 원가 (월~목)</th>
-                <th className="py-3 px-4 whitespace-nowrap text-right">주말 원가 (금~일)</th>
+                <th className="py-3 px-4 whitespace-nowrap text-right">
+                  주중 원가 (월~목{displayCurrency !== 'ORIGINAL' ? ` · ${displayCurrency}` : ''})
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap text-right">
+                  주말 원가 (금~일{displayCurrency !== 'ORIGINAL' ? ` · ${displayCurrency}` : ''})
+                </th>
                 <th className="py-3 px-4 whitespace-nowrap">비고</th>
                 <th className="py-3 px-4 sm:px-6 whitespace-nowrap text-right">관리</th>
               </tr>
@@ -534,8 +740,8 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                             className="px-2 py-1 text-xs font-mono font-semibold bg-white border border-slate-200 rounded-lg"
                           >
                             {CURRENCY_OPTIONS.map((cur) => (
-                              <option key={cur} value={cur}>
-                                {cur}
+                              <option key={cur.value} value={cur.value}>
+                                {cur.value}
                               </option>
                             ))}
                           </select>
@@ -611,6 +817,24 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                     ? REGION_BADGE_CLASS[regionText as MasterPriceRegion]
                     : 'bg-slate-100 text-slate-500 border-slate-200';
 
+                  const targetCurrency: CostCurrency =
+                    displayCurrency === 'ORIGINAL' ? item.currency : displayCurrency;
+                  const shownWeekday = convertMasterPriceAmount(
+                    item.weekdayPrice,
+                    item.currency,
+                    targetCurrency,
+                    exchangeRates.krwPerUsd,
+                    exchangeRates.vndPerUsd
+                  );
+                  const shownWeekend = convertMasterPriceAmount(
+                    item.weekendPrice,
+                    item.currency,
+                    targetCurrency,
+                    exchangeRates.krwPerUsd,
+                    exchangeRates.vndPerUsd
+                  );
+                  const isConverted = item.currency !== targetCurrency;
+
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3.5 px-4 sm:px-6 whitespace-nowrap">
@@ -638,13 +862,28 @@ export const MasterPricesView: React.FC<MasterPricesViewProps> = ({
                         )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap font-mono font-semibold text-slate-700">
-                        {item.currency}
+                        <div>{targetCurrency}</div>
+                        {isConverted && (
+                          <div className="text-[10px] font-normal text-slate-400">
+                            원본 {item.currency}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap text-right font-mono font-semibold text-slate-900">
-                        {formatPriceByCurrency(item.weekdayPrice, item.currency)}
+                        <div>{formatPriceByCurrency(shownWeekday, targetCurrency)}</div>
+                        {isConverted && (
+                          <div className="text-[10px] font-normal text-slate-400">
+                            {formatPriceByCurrency(item.weekdayPrice, item.currency)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap text-right font-mono font-semibold text-[#D97706]">
-                        {formatPriceByCurrency(item.weekendPrice, item.currency)}
+                        <div>{formatPriceByCurrency(shownWeekend, targetCurrency)}</div>
+                        {isConverted && (
+                          <div className="text-[10px] font-normal text-slate-400">
+                            {formatPriceByCurrency(item.weekendPrice, item.currency)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 max-w-[200px] truncate">
                         {item.note || '-'}
